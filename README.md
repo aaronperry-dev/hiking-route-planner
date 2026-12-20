@@ -87,3 +87,5 @@ test/test_router.mjs       synthetic-mountain tests:  node test/test_router.mjs
 **This is a planning aid, not a navigation tool.** Abandoned trails and bushwhacks may be overgrown, on private land, or closed. Avoid off-trail travel in the alpine zone.
 
 Data compiled and map created by Aaron Perry ([aaronperry-dev.github.io](https://aaronperry-dev.github.io)). Trail data © OpenStreetMap contributors (ODbL).
+
+
