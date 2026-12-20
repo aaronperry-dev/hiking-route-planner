@@ -1,0 +1,35 @@
+name: Build peak index
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "17 7 * * 1"   # Mondays 07:17 UTC
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-peaks
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Fetch NH + ME peaks from OpenStreetMap
+        run: python scripts/build_peaks.py
+      - name: Commit if changed
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add data/peaks.json
+          if git diff --staged --quiet; then
+            echo "No changes."
+          else
+            git commit -m "Update peak index ($(date -u +%Y-%m-%d))"
+            git push
+          fi
