@@ -1,0 +1,105 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Summit Route Finder · NH &amp; ME</title>
+  <meta name="description" content="Plan up-and-back hiking routes to New Hampshire and Maine summits on trails, herd paths, abandoned trails and bushwhacks.">
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.css">
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+<div id="app">
+  <aside id="panel">
+    <header>
+      <h1>Summit Route Finder</h1>
+      <p class="sub">New Hampshire &amp; Maine · trails, herd paths, abandoned trails &amp; bushwhacks</p>
+      <button id="collapse" class="icon" aria-label="Collapse panel">▾</button>
+    </header>
+
+    <div id="controls">
+      <label class="lbl" for="peakSearch">Mountain</label>
+      <div class="search">
+        <input id="peakSearch" type="search" placeholder="e.g. Mount Washington, Owl's Head, Fort" autocomplete="off">
+        <ul id="peakResults" hidden></ul>
+      </div>
+      <div id="peakChosen" class="chosen" hidden></div>
+      <p class="hint">Or tap the map to set a summit or a custom start point.</p>
+
+      <div class="row">
+        <div>
+          <label class="lbl" for="objective">Optimize for</label>
+          <select id="objective">
+            <option value="time">Fastest (AMC book time)</option>
+            <option value="distance">Shortest distance</option>
+            <option value="gain">Least elevation gain</option>
+            <option value="gentle">Least steep</option>
+            <option value="balanced">Balanced (time + steepness)</option>
+          </select>
+        </div>
+        <div>
+          <label class="lbl" for="shape">Route shape</label>
+          <select id="shape">
+            <option value="best">Best way up &amp; down</option>
+            <option value="loop">Loop (different descent)</option>
+            <option value="traverse">Traverse (car spot)</option>
+          </select>
+        </div>
+      </div>
+
+      <fieldset>
+        <legend>Allow routing on</legend>
+        <label class="chk"><input type="checkbox" checked disabled> Maintained trails &amp; roads</label>
+        <label class="chk"><input id="incHerd" type="checkbox" checked> Herd paths / informal trails</label>
+        <label class="chk"><input id="incAband" type="checkbox" checked> Abandoned / disused trails</label>
+        <label class="chk"><input id="incBush" type="checkbox"> Bushwhack (off-trail through terrain)</label>
+      </fieldset>
+
+      <details id="adv">
+        <summary>Advanced</summary>
+        <div class="slider"><label for="radius">Search radius</label><input id="radius" type="range" min="3" max="15" step="1" value="8"><output for="radius"></output></div>
+        <p class="hint">Penalty multipliers make the router avoid a path type unless it really saves effort (1 = no penalty).</p>
+        <div class="slider"><label for="mHerd">Herd path ×</label><input id="mHerd" type="range" min="1" max="3" step="0.05" value="1.15"><output></output></div>
+        <div class="slider"><label for="mAband">Abandoned ×</label><input id="mAband" type="range" min="1" max="4" step="0.1" value="1.6"><output></output></div>
+        <div class="slider"><label for="mOff">Bushwhack ×</label><input id="mOff" type="range" min="1" max="8" step="0.25" value="3"><output></output></div>
+        <div class="slider"><label for="mRoad">Road walk ×</label><input id="mRoad" type="range" min="1" max="4" step="0.1" value="1.3"><output></output></div>
+        <div class="slider"><label for="maxSlope">Max bushwhack slope</label><input id="maxSlope" type="range" min="15" max="50" step="1" value="35"><output></output></div>
+        <div class="slider"><label for="spacing">Bushwhack grid</label><input id="spacing" type="range" min="30" max="120" step="10" value="60"><output></output></div>
+        <div class="slider"><label for="reuse">Loop reuse penalty</label><input id="reuse" type="range" min="1.5" max="20" step="0.5" value="6"><output></output></div>
+        <div class="row">
+          <div><label class="lbl" for="topN">Options to show</label><input id="topN" type="number" min="1" max="10" value="5"></div>
+          <div><label class="lbl" for="units">Units</label>
+            <select id="units"><option value="imperial">mi / ft</option><option value="metric">km / m</option></select></div>
+        </div>
+      </details>
+
+      <button id="go" class="primary">Find routes</button>
+      <div id="status" role="status" aria-live="polite"></div>
+    </div>
+
+    <section id="results" hidden>
+      <h2>Route options</h2>
+      <ol id="routeList"></ol>
+    </section>
+
+    <section id="detail" hidden>
+      <div class="detail-head">
+        <h2 id="detailTitle"></h2>
+        <button id="gpx" class="ghost">Download GPX</button>
+      </div>
+      <canvas id="profile"></canvas>
+      <div id="cues"></div>
+    </section>
+
+    <footer>
+      <div class="legend" id="legend"></div>
+      <p class="warn"><strong>Planning aid only.</strong> OpenStreetMap data can be wrong or out of date. Herd paths, abandoned trails and bushwhacks may be overgrown, hard to follow, on private land, or closed (e.g. seasonal peregrine closures). Off-trail travel above treeline damages alpine plants — stay on rock or trail. Check conditions and the Higher Summits Forecast, and carry map, compass and the right gear.</p>
+      <p class="credit">Data compiled and map created by Aaron Perry (<a href="https://aaronperry-dev.github.io" target="_blank" rel="noopener">aaronperry-dev.github.io</a>). Trails © OpenStreetMap contributors (ODbL). Elevation: USGS 3DEP via AWS Terrain Tiles.</p>
+    </footer>
+  </aside>
+  <main id="map"></main>
+</div>
+<script src="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.js"></script>
+<script type="module" src="js/app.js"></script>
+</body>
+</html>

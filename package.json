@@ -1,0 +1,6 @@
+{
+  "name": "summit-route-finder",
+  "private": true,
+  "type": "module",
+  "scripts": { "test": "node test/test_router.mjs" }
+}
