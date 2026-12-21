@@ -46,7 +46,7 @@ const osm = { elements: els };
 const b = bboxAround(PK.lat, PK.lon, 6000);
 const fmt = (r) => `${r.start.name} → ${r.end.name}: ${(r.stats.total.dist / 1609.344).toFixed(2)} mi, +${Math.round(r.stats.total.gain * 3.28084)} ft, book ${(r.stats.total.book / 3600).toFixed(2)} h, offtrail ${(r.stats.total.byCls[CLS.OFFTRAIL] / 1609.344).toFixed(2)} mi, overlap ${(r.stats.overlap * 100).toFixed(0)}%\n   up: ${r.upCues.map((c) => c.label).join(' > ')}\n   down: ${r.downCues.map((c) => c.label).join(' > ')}`;
 
-const MULT = [1, 1.15, 1.6, 1.05, 1.1, 3, 1.5, 1.3];
+const MULT = [1, 1.15, 1.6, 1.05, 1.1, 3, 1.5, 1.3, 1];
 async function run(label, gopts, ropts, popts, data = osm) {
   const t0 = performance.now();
   const g = buildGraph(data, { elevAt, peak: { lat: PK.lat, lon: PK.lon, osmId: summitId }, bbox: b, ...gopts });
@@ -61,7 +61,7 @@ async function run(label, gopts, ropts, popts, data = osm) {
 const assert = (c, m) => { if (!c) { console.error('FAIL:', m); process.exitCode = 1; } else console.log('ok -', m); };
 
 const a = await run('distance, trails only', { includeHerd: false, includeAbandoned: false }, { objective: 'distance' }, { shape: 'best' });
-assert(a.routes[0].upCues.every((c) => c.label === 'South Trail' || c.label === 'Notch Road'), 'trails-only uses South Trail');
+assert(a.routes[0].upCues.every((c) => c.cls === CLS.APPROACH || c.label === 'South Trail' || c.label === 'Notch Road'), 'trails-only uses South Trail');
 const b2 = await run('time, herd+abandoned, loop', { includeHerd: true, includeAbandoned: true }, { objective: 'time' }, { shape: 'loop' });
 assert(b2.routes[0].stats.overlap < 0.6, 'loop descent mostly differs from ascent');
 const c = await run('gain, bushwhack on', { includeHerd: true, includeAbandoned: true, bushwhack: true, roadside: true }, { objective: 'gain' }, { shape: 'best' });
@@ -119,9 +119,53 @@ assert(sum.g.trailheads.some((t) => t.name === 'Gate Brook Trailhead'), 'summer 
 const noAg = await run('agency trails off', { includeHerd: false, includeAbandoned: false, includeAgency: false, roadStatus: status }, { objective: 'distance' }, { shape: 'best', topN: 6 }, structuredClone(osm3));
 assert(!noAg.routes.some((r) => r.upCues.some((c) => c.cls === CLS.AGENCY)), 'agency toggle removes agency-only trails');
 
+
+// ================= parking =================
+// Gravel FR (grade2, car OK) to "Pond Lot"; beyond it a grade4 track (4×4 only) to "High Lot".
+const pondRd = way(line([PK.lat - 0.045, PK.lon - 0.0222], [PK.lat - 0.028, PK.lon - 0.0222], 8), { highway: 'track', tracktype: 'grade2', surface: 'gravel', name: 'Pond Road' });
+way(null, { highway: 'track', tracktype: 'grade2', surface: 'gravel', name: 'Pond Road' }, [sRoad[12], pondRd[0]]);
+const highRd = way(null, { highway: 'track', tracktype: 'grade4', name: 'High Road' },
+  [pondRd[pondRd.length - 1], ...line([PK.lat - 0.028, PK.lon - 0.0222], [PK.lat - 0.018, PK.lon - 0.0222], 5).slice(1).map(([a, c]) => node(a, c))]);
+node(PK.lat - 0.0281, PK.lon - 0.0224, { amenity: 'parking', name: 'Pond Lot', capacity: '12', fee: 'no' });
+node(PK.lat - 0.0179, PK.lon - 0.0224, { amenity: 'parking', name: 'High Lot' });
+way(null, { highway: 'path', name: 'High Trail' }, [highRd[highRd.length - 1],
+  ...line([PK.lat - 0.018, PK.lon - 0.0222], [PK.lat, PK.lon], 10).slice(1, -1).map(([a, c]) => node(a, c)), summitId]);
+const osm4 = structuredClone({ elements: els });
+conflate(osm4, ag, status, b);
+const pk = (veh) => buildGraph(structuredClone(osm4), { elevAt, peak: { lat: PK.lat, lon: PK.lon, osmId: summitId }, bbox: b,
+  includeHerd: false, includeAbandoned: false, roadStatus: status, vehicle: veh });
+const gCar = pk('car'), g4 = pk('4x4');
+const names = (g) => g.trailheads.map((t) => `${t.kind}:${t.name}:${t.score}`);
+console.log('\ncar starts:', names(gCar).join(' | '));
+console.log('4x4 starts:', names(g4).join(' | '));
+assert(gCar.trailheads.some((t) => t.name === 'Pond Lot' && t.facts.some((f) => /unpaved/.test(f))), 'car reaches Pond Lot on gravel (unpaved drive reported)');
+assert(!gCar.trailheads.some((t) => t.name === 'High Lot'), 'car cannot reach High Lot (grade4 track)');
+assert(gCar.trailheads.some((t) => t.name === 'Pond Lot' && t.facts.some((f) => /4×4/.test(f))), 'car is told the road past Pond Lot needs a 4x4');
+assert(g4.trailheads.some((t) => t.name === 'High Lot'), '4x4 reaches High Lot');
+assert(!gCar.trailheads.some((t) => t.kind === 'crossing' && /South Ridge Trail @ Notch/.test(t.name)), 'trail crossing next to a lot is folded into the lot');
+const lot = gCar.trailheads.find((t) => t.name === 'South Trail Parking');
+assert(lot && lot.kind === 'lot' && lot.score >= 80, 'mapped lot scores Easy');
+
+// trade-off: with parking ignored the short crossing wins; valuing easy parking moves #1 to a lot
+const runPk = async (w) => {
+  const g = pk('car');
+  const r = new Router(g, null, { objective: 'distance', mult: MULT, maxSlopeDeg: 40 });
+  return planRoutes(r, g.summit, g.trailheads, { shape: 'best', topN: 4, reusePenalty: 6, minSep: 400, parkWeightM: w });
+};
+const r0 = await runPk(0), r5 = await runPk(5 * 1609);
+console.log(' parkW=0 :', r0.map((r) => `${r.start.kind}:${r.start.name}(${r.start.score}) ${(r.stats.total.dist / 1609).toFixed(2)}mi`).join(' | '));
+console.log(' parkW=5 :', r5.map((r) => `${r.start.kind}:${r.start.name}(${r.start.score}) ${(r.stats.total.dist / 1609).toFixed(2)}mi`).join(' | '));
+const rankOf = (rs) => rs.findIndex((r) => r.start.kind === 'crossing');
+assert(rankOf(r0) >= 0 && rankOf(r5) > rankOf(r0), 'valuing easy parking ranks a tough roadside crossing lower');
+
 if (process.env.DUMP) {
   const fs = await import('node:fs');
   fs.writeFileSync(process.env.DUMP + '/osm.json', JSON.stringify({ elements: els }));
   fs.writeFileSync(process.env.DUMP + '/agency.json', JSON.stringify(ag.features));
   fs.writeFileSync(process.env.DUMP + '/status.json', JSON.stringify(status));
+}
+
+if (process.env.DUMP) {
+  const fs = await import('node:fs');
+  fs.writeFileSync(process.env.DUMP + '/osm.json', JSON.stringify({ elements: els }));
 }
