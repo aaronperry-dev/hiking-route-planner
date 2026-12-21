@@ -1,0 +1,120 @@
+name: Build data and deploy site
+
+# One pipeline for everything. Pages must be set to: Settings → Pages → Source: "GitHub Actions".
+#  - every run:        WMNF gate status (commits only on change)
+#  - daily (cached):   OSM routing tiles from Geofabrik (never committed; kept in the Actions cache)
+#  - weekly / missing: peak index, agency trail GIS
+#  - then:             publish the site + all data to GitHub Pages
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      rebuild:
+        description: "Force rebuild of OSM tiles, agency GIS and peak index"
+        type: boolean
+        default: false
+  schedule:
+    - cron: "41 */6 * * *"
+
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Plan
+        id: plan
+        run: |
+          echo "day=$(date -u +%Y%m%d)" >> "$GITHUB_OUTPUT"
+          FORCE="${{ github.event_name == 'workflow_dispatch' && inputs.rebuild }}"
+          SLOT=$(date -u +%u%H)            # e.g. 100 = Monday 00 UTC, 706 = Sunday 06 UTC
+          PEAKS=false; GIS=false
+          if [ "$FORCE" = "true" ] || [ "$(stat -c%s data/peaks.json 2>/dev/null || echo 0)" -lt 1000 ] || [ "$SLOT" = "100" ]; then PEAKS=true; fi
+          if [ "$FORCE" = "true" ] || [ ! -f data/gis/manifest.json ] || [ "$SLOT" = "706" ]; then GIS=true; fi
+          echo "peaks=$PEAKS" >> "$GITHUB_OUTPUT"; echo "gis=$GIS" >> "$GITHUB_OUTPUT"; echo "force=$FORCE" >> "$GITHUB_OUTPUT"
+          echo "peaks=$PEAKS gis=$GIS force=$FORCE"
+
+      - name: Restore OSM tiles
+        id: osmcache
+        uses: actions/cache/restore@v4
+        with:
+          path: osm_tiles
+          key: osm-tiles-v1-${{ steps.plan.outputs.day }}
+          restore-keys: osm-tiles-v1-
+
+      - name: WMNF gate status
+        continue-on-error: true
+        run: python -u scripts/build_road_status.py
+
+      - name: Peak index
+        if: steps.plan.outputs.peaks == 'true'
+        continue-on-error: true
+        timeout-minutes: 25
+        run: python -u scripts/build_peaks.py
+
+      - name: Agency trail GIS
+        if: steps.plan.outputs.gis == 'true'
+        continue-on-error: true
+        run: python -u scripts/build_gis.py
+
+      - name: Build OSM routing tiles (daily)
+        id: osm
+        if: steps.osmcache.outputs.cache-hit != 'true' || steps.plan.outputs.force == 'true'
+        continue-on-error: true
+        run: |
+          pip install --quiet osmium
+          python -u scripts/build_osm_tiles.py osm_tiles_new
+          rm -rf osm_tiles && mv osm_tiles_new osm_tiles
+
+      - name: Save OSM tiles
+        if: steps.osm.outcome == 'success'
+        uses: actions/cache/save@v4
+        with:
+          path: osm_tiles
+          key: osm-tiles-v1-${{ steps.plan.outputs.day }}
+
+      - name: Commit updated small data
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add data/road_status.json data/peaks.json
+          if [ -d data/gis ]; then git add data/gis; fi
+          if git diff --staged --quiet; then echo "No data changes."; else
+            git commit -m "Update data ($(date -u +%Y-%m-%dT%H:%MZ))"
+            git pull --rebase --quiet && git push
+          fi
+
+      - name: Assemble site
+        run: |
+          mkdir -p _site
+          cp -r index.html css js data .nojekyll _site/
+          if [ -d osm_tiles ]; then mkdir -p _site/data/osm && cp -r osm_tiles/* _site/data/osm/; else echo "::warning::No OSM tiles yet — site will use live Overpass (slow) until a tile build succeeds."; fi
+          du -sh _site _site/data/* 2>/dev/null || true
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4
