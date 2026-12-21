@@ -1,0 +1,12 @@
+{
+  "_help": "Your own gate entries, merged into road_status.json on every run. Use for roads WMNF doesn't list (state/town/private gates). An entry replaces a WMNF row for the same road only if its 'updated' date is newer, or if \"force\": true. Fields: name, fr (list of FR numbers, optional), keys (optional extra name spellings, lowercase), status (open|closed), updated (YYYY-MM-DD), notes, trailsnh (optional link).",
+  "roads": [
+    {
+      "name": "Example Gated Road (delete me)",
+      "keys": ["example gated road"],
+      "status": "closed",
+      "updated": "2000-01-01",
+      "notes": "Template entry; it matches nothing."
+    }
+  ]
+}

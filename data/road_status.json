@@ -1,0 +1,717 @@
+{
+ "generated": "2026-12-21T00:25Z",
+ "source": {
+  "name": "White Mountain National Forest — Forest Roads Status",
+  "url": "https://www.fs.usda.gov/r09/whitemountain/alerts/forest-roads-status",
+  "page_updated": "2026-12-18",
+  "license": "U.S. Government work (public domain)"
+ },
+ "crowd_source": {
+  "name": "TrailsNH Forest Roads and Gates",
+  "url": "https://trailsnh.com/roads/",
+  "note": "Linked per road; data not copied (© TrailsNH, CC-BY-NC-ND 4.0)."
+ },
+ "roads": [
+  {
+   "name": "Albany Brook",
+   "fr": [
+    "XB442"
+   ],
+   "keys": [
+    "albany brook"
+   ],
+   "status": "closed",
+   "updated": "2026-11-13",
+   "district": "Saco",
+   "notes": "",
+   "source": "WMNF",
+   "trailsnh": "https://trailsnh.com/roads/status/FR-XB442/road"
+  },
+  {
+   "name": "Basin Pond Rd",
+   "fr": [
+    "36"
+   ],
+   "keys": [
+    "basin pond",
+    "basin pond road"
+   ],
+   "status": "closed",
+   "updated": "2026-12-10",
+   "district": "Saco",
+   "notes": "",
+   "source": "WMNF",
+   "trailsnh": "https://trailsnh.com/roads/status/FR-36/road"
+  },
+  {
+   "name": "Bear Notch Rd",
+   "fr": [
+    "26"
+   ],
+   "keys": [
+    "bear notch",
+    "bear notch road"
+   ],
+   "status": "closed",
+   "updated": "2026-11-13",
+   "district": "Saco",
+   "notes": "Maintained by NHDOT",
+   "source": "WMNF",
+   "trailsnh": "https://trailsnh.com/roads/status/FR-26/road"
+  },
+  {
+   "name": "Bog Dam Loop (Kilkenny Loop)",
+   "fr": [
+    "15"
+   ],
+   "keys": [
+    "bog dam loop",
+    "kilkenny loop"
+   ],
+   "status": "closed",
+   "updated": "2026-12-11",
+   "district": "Andro",
+   "notes": "",
+   "source": "WMNF",
+   "trailsnh": "https://trailsnh.com/roads/status/FR-15/road"
+  },
+  {
+   "name": "Bowen Brook Rd",
+   "fr": [
+    "352"
+   ],
+   "keys": [
+    "bowen brook",
+    "bowen brook road"
+   ],
+   "status": "closed",
+   "updated": "2026-12-07",
+   "district": "Pemi",
+   "notes": "",
+   "source": "WMNF",
+   "trailsnh": "https://trailsnh.com/roads/status/FR-352/road"
+  },
+  {
+   "name": "Cherry Mountain Rd",
+   "fr": [
+    "14"
+   ],
+   "keys": [
+    "cherry mountain",
+    "cherry mountain road"
+   ],
+   "status": "closed",
+   "updated": "2026-12-07",
+   "district": "Pemi",
+   "notes": "",
+   "source": "WMNF",
+   "trailsnh": "https://trailsnh.com/roads/status/FR-14/road"
+  },
+  {
+   "name": "Crocker Pond Rd",
+   "fr": [
+    "18"
+   ],
+   "keys": [
+    "crocker pond",
+    "crocker pond road"
+   ],
+   "status": "closed",
+   "updated": "2026-12-14",
+   "district": "Andro",
+   "notes": "",
+   "source": "WMNF",
+   "trailsnh": "https://trailsnh.com/roads/status/FR-18/road"
+  },
+  {
+   "name": "Deer Hill Rd",
+   "fr": [
+    "9"
+   ],
+   "keys": [
+    "deer hill",
+    "deer hill road"
+   ],
+   "status": "closed",
+   "updated": "2026-12-18",
+   "district": "Saco",
+   "notes": "",
+   "source": "WMNF",
+   "trailsnh": "https://trailsnh.com/roads/status/FR-9/road"
+  },
+  {
+   "name": "Dolly Copp (Pinkham B) Rd",
+   "fr": [
+    "71"
+   ],
+   "keys": [
+    "dolly copp",
+    "dolly copp road",
+    "pinkham b",
+    "pinkham b road"
+   ],
+   "status": "closed",
+   "updated": "2026-11-13",
+   "district": "Andro",
+   "notes": "Not maintained for winter travel, Snowmobile trail system.",
+   "source": "WMNF",
+   "trailsnh": "https://trailsnh.com/roads/status/FR-71/road"
+  },
+  {
+   "name": "Dugway (Passaconaway) Rd",
+   "fr": [
+    "60"
+   ],
+   "keys": [
+    "dugway",
+    "dugway road",
+    "passaconaway",
+    "passaconaway road"
+   ],
+   "status": "closed",
+   "updated": "2026-12-18",
+   "district": "Saco",
+   "notes": "Maintained by Town of Albany",
+   "source": "WMNF",
+   "trailsnh": "https://trailsnh.com/roads/status/FR-60/road"
+  },
+  {
+   "name": "East Branch Rd",
+   "fr": [
+    "38"
+   ],
+   "keys": [
+    "east branch",
+    "east branch road"
+   ],
+   "status": "closed",
+   "updated": "2026-12-10",
+   "district": "Saco",
+   "notes": "",
+   "source": "WMNF",
+   "trailsnh": "https://trailsnh.com/roads/status/FR-38/road"
+  },
+  {
+   "name": "Elbow Pond Rd",
+   "fr": [
+    "156"
+   ],
+   "keys": [
+    "elbow pond",
+    "elbow pond road"
+   ],
+   "status": "closed",
+   "updated": "2026-12-07",
+   "district": "Pemi",
+   "notes": "",
+   "source": "WMNF",
+   "trailsnh": "https://trailsnh.com/roads/status/FR-156/road"
+  },
+  {
+   "name": "Fifield Brook (Deer Mtn) Rd",
+   "fr": [
+    "105"
+   ],
+   "keys": [
+    "deer mountain",
+    "deer mountain road",
+    "fifield brook",
+    "fifield brook road"
+   ],
+   "status": "closed",
+   "updated": "2026-12-11",
+   "district": "Andro",
+   "notes": "",
+   "source": "WMNF",
+   "trailsnh": "https://trailsnh.com/roads/status/FR-105/road"
+  },
+  {
+   "name": "Gale River Loop Rd",
+   "fr": [
+    "25",
+    "92"
+   ],
+   "keys": [
+    "gale river loop",
+    "gale river loop road"
+   ],
+   "status": "closed",
+   "updated": "2026-12-07",
+   "district": "Pemi",
+   "notes": "",
+   "source": "WMNF",
+   "trailsnh": "https://trailsnh.com/roads/status/FR-25/road"
+  },
+  {
+   "name": "Harriman Brook Rd",
+   "fr": [
+    "59"
+   ],
+   "keys": [
+    "harriman brook",
+    "harriman brook road"
+   ],
+   "status": "closed",
+   "updated": "2026-12-14",
+   "district": "Andro",
+   "notes": "",
+   "source": "WMNF",
+   "trailsnh": "https://trailsnh.com/roads/status/FR-59/road"
+  },
+  {
+   "name": "Haystack Rd",
+   "fr": [
+    "304"
+   ],
+   "keys": [
+    "haystack",
+    "haystack road"
+   ],
+   "status": "closed",
+   "updated": "2026-12-07",
+   "district": "Pemi",
+   "notes": "",
+   "source": "WMNF",
+   "trailsnh": "https://trailsnh.com/roads/status/FR-304/road"
+  },
+  {
+   "name": "Hurricane Mtn Rd",
+   "fr": [
+    "45"
+   ],
+   "keys": [
+    "hurricane mountain",
+    "hurricane mountain road"
+   ],
+   "status": "closed",
+   "updated": "2026-11-13",
+   "district": "Saco",
+   "notes": "Maintained by NHDOT",
+   "source": "WMNF",
+   "trailsnh": "https://trailsnh.com/roads/status/FR-45/road"
+  },
+  {
+   "name": "Hut (Great Brook) Rd",
+   "fr": [
+    "4"
+   ],
+   "keys": [
+    "great brook",
+    "great brook road",
+    "hut road"
+   ],
+   "status": "closed",
+   "updated": "2026-12-11",
+   "district": "Saco",
+   "notes": "",
+   "source": "WMNF",
+   "trailsnh": "https://trailsnh.com/roads/status/FR-4/road"
+  },
+  {
+   "name": "Jefferson Notch Rd",
+   "fr": [],
+   "keys": [
+    "jefferson notch",
+    "jefferson notch road"
+   ],
+   "status": "closed",
+   "updated": "2026-12-08",
+   "district": "Andro",
+   "notes": "Not maintained for winter travel, Snowmobile trail system.",
+   "source": "WMNF",
+   "trailsnh": "https://trailsnh.com/roads/status/19/road"
+  },
+  {
+   "name": "Langdon Brook Rd",
+   "fr": [
+    "39"
+   ],
+   "keys": [
+    "langdon brook",
+    "langdon brook road"
+   ],
+   "status": "closed",
+   "updated": "2026-12-10",
+   "district": "Saco",
+   "notes": "",
+   "source": "WMNF",
+   "trailsnh": "https://trailsnh.com/roads/status/FR-39/road"
+  },
+  {
+   "name": "Little Larry Rd",
+   "fr": [
+    "8"
+   ],
+   "keys": [
+    "little larry",
+    "little larry road"
+   ],
+   "status": "closed",
+   "updated": "2026-12-11",
+   "district": "Andro",
+   "notes": "Not maintained for winter travel, Snowmobile trail system.",
+   "source": "WMNF",
+   "trailsnh": "https://trailsnh.com/roads/status/FR-8/road"
+  },
+  {
+   "name": "Long Pond Rd",
+   "fr": [
+    "19"
+   ],
+   "keys": [
+    "long pond",
+    "long pond road"
+   ],
+   "status": "closed",
+   "updated": "2026-12-07",
+   "district": "Pemi",
+   "notes": "North end closed due to storm damage until repaired, south end remains open seasonally to recreation site.",
+   "source": "WMNF",
+   "trailsnh": "https://trailsnh.com/roads/status/FR-19/road"
+  },
+  {
+   "name": "Meserve Brook Rd",
+   "fr": [
+    "325"
+   ],
+   "keys": [
+    "meserve brook",
+    "meserve brook road"
+   ],
+   "status": "closed",
+   "updated": "2026-12-10",
+   "district": "Saco",
+   "notes": "",
+   "source": "WMNF",
+   "trailsnh": "https://trailsnh.com/roads/status/FR-325/road"
+  },
+  {
+   "name": "Mill Brook Rd",
+   "fr": [
+    "93"
+   ],
+   "keys": [
+    "mill brook",
+    "mill brook road"
+   ],
+   "status": "closed",
+   "updated": "2026-12-07",
+   "district": "Pemi",
+   "notes": "",
+   "source": "WMNF",
+   "trailsnh": "https://trailsnh.com/roads/status/FR-93/road"
+  },
+  {
+   "name": "Moat Mtn mineral site access",
+   "fr": [
+    "380"
+   ],
+   "keys": [
+    "moat mountain mineral site access"
+   ],
+   "status": "closed",
+   "updated": "2026-12-14",
+   "district": "Saco",
+   "notes": "",
+   "source": "WMNF",
+   "trailsnh": "https://trailsnh.com/roads/status/FR-380/road"
+  },
+  {
+   "name": "Mt Clinton Rd",
+   "fr": [
+    "121"
+   ],
+   "keys": [
+    "mount clinton",
+    "mount clinton road"
+   ],
+   "status": "closed",
+   "updated": "2026-12-18",
+   "district": "Pemi",
+   "notes": "Maintained by NHDOT - NOT maintained for winter travel",
+   "source": "WMNF",
+   "trailsnh": "https://trailsnh.com/roads/status/FR-121/road"
+  },
+  {
+   "name": "Neuts Brook",
+   "fr": [
+    "XB441"
+   ],
+   "keys": [
+    "neuts brook"
+   ],
+   "status": "closed",
+   "updated": "2026-11-13",
+   "district": "Saco",
+   "notes": "",
+   "source": "WMNF",
+   "trailsnh": "https://trailsnh.com/roads/status/FR-XB441/road"
+  },
+  {
+   "name": "Oliverian Boat Launch",
+   "fr": [
+    "123"
+   ],
+   "keys": [
+    "oliverian boat launch"
+   ],
+   "status": "closed",
+   "updated": "2026-12-07",
+   "district": "Pemi",
+   "notes": "",
+   "source": "WMNF",
+   "trailsnh": "https://trailsnh.com/roads/status/FR-123/road"
+  },
+  {
+   "name": "Pattie Mill Brook Rd",
+   "fr": [
+    "7"
+   ],
+   "keys": [
+    "pattie mill brook",
+    "pattie mill brook road"
+   ],
+   "status": "closed",
+   "updated": "2026-12-14",
+   "district": "Andro",
+   "notes": "Not maintained for winter travel, Snowmobile trail system.",
+   "source": "WMNF",
+   "trailsnh": "https://trailsnh.com/roads/status/FR-7/road"
+  },
+  {
+   "name": "Peaked Hill Rd",
+   "fr": [
+    "450"
+   ],
+   "keys": [
+    "peaked hill",
+    "peaked hill road"
+   ],
+   "status": "closed",
+   "updated": "2026-12-10",
+   "district": "Saco",
+   "notes": "",
+   "source": "WMNF",
+   "trailsnh": "https://trailsnh.com/roads/status/FR-450/road"
+  },
+  {
+   "name": "Ravine Lodge Rd",
+   "fr": [
+    "754"
+   ],
+   "keys": [
+    "ravine lodge",
+    "ravine lodge road"
+   ],
+   "status": "closed",
+   "updated": "2026-11-23",
+   "district": "Pemi",
+   "notes": "Maintained in the winter by Dartmouth Outing Club. Parking available halfway up the access road.",
+   "source": "WMNF",
+   "trailsnh": "https://trailsnh.com/roads/status/FR-754/road"
+  },
+  {
+   "name": "Rocky Branch Rd",
+   "fr": [
+    "27"
+   ],
+   "keys": [
+    "rocky branch",
+    "rocky branch road"
+   ],
+   "status": "closed",
+   "updated": "2018-06-01",
+   "district": "Saco",
+   "notes": "Heavily damaged by October 2017 storm -- Closed indefinitely to motorized vehicles",
+   "source": "WMNF",
+   "trailsnh": "https://trailsnh.com/roads/status/FR-27/road"
+  },
+  {
+   "name": "Rte 113 (Evans Notch Rd, Maine)",
+   "fr": [],
+   "keys": [
+    "evans notch",
+    "evans notch road"
+   ],
+   "status": "closed",
+   "updated": "2026-11-17",
+   "district": "Andro",
+   "notes": "Not maintained for winter travel, Snowmobile trail system.",
+   "source": "WMNF",
+   "trailsnh": "https://trailsnh.com/roads/status/Rte-113/road"
+  },
+  {
+   "name": "Sandwich Notch Road",
+   "fr": [],
+   "keys": [
+    "sandwich notch",
+    "sandwich notch road"
+   ],
+   "status": "closed",
+   "updated": "2026-12-18",
+   "district": "Pemi",
+   "notes": "Maintained by the town of Sandwich. NOT maintained for winter travel.",
+   "source": "WMNF",
+   "trailsnh": "https://trailsnh.com/roads/"
+  },
+  {
+   "name": "Sawyer Pond Trailhead",
+   "fr": [
+    "502"
+   ],
+   "keys": [
+    "sawyer pond trailhead"
+   ],
+   "status": "closed",
+   "updated": "2026-12-10",
+   "district": "Saco",
+   "notes": "",
+   "source": "WMNF",
+   "trailsnh": "https://trailsnh.com/roads/status/FR-502/road"
+  },
+  {
+   "name": "Sawyer River Rd",
+   "fr": [
+    "34"
+   ],
+   "keys": [
+    "sawyer river",
+    "sawyer river road"
+   ],
+   "status": "closed",
+   "updated": "2023-11-26",
+   "district": "Saco",
+   "notes": "Heavily damaged by December 2023 storm. Closed until repaired.",
+   "source": "WMNF",
+   "trailsnh": "https://trailsnh.com/roads/status/FR-34/road"
+  },
+  {
+   "name": "Slippery Brook Rd to Mtn Pond",
+   "fr": [
+    "17"
+   ],
+   "keys": [
+    "slippery brook",
+    "slippery brook road",
+    "slippery brook road to mountain pond"
+   ],
+   "status": "closed",
+   "updated": "2026-12-10",
+   "district": "Saco",
+   "notes": "",
+   "source": "WMNF",
+   "trailsnh": "https://trailsnh.com/roads/status/FR-17/road"
+  },
+  {
+   "name": "South Pond Rd",
+   "fr": [
+    "65"
+   ],
+   "keys": [
+    "south pond",
+    "south pond road"
+   ],
+   "status": "closed",
+   "updated": "2026-12-11",
+   "district": "Andro",
+   "notes": "",
+   "source": "WMNF",
+   "trailsnh": "https://trailsnh.com/roads/status/FR-65/road"
+  },
+  {
+   "name": "Tripoli Rd",
+   "fr": [
+    "30"
+   ],
+   "keys": [
+    "tripoli",
+    "tripoli road"
+   ],
+   "status": "closed",
+   "updated": "2026-12-07",
+   "district": "Pemi",
+   "notes": "",
+   "source": "WMNF",
+   "trailsnh": "https://trailsnh.com/roads/status/FR-30/road"
+  },
+  {
+   "name": "Upper Hall Pond Rd",
+   "fr": [
+    "422"
+   ],
+   "keys": [
+    "upper hall pond",
+    "upper hall pond road"
+   ],
+   "status": "closed",
+   "updated": "2026-12-07",
+   "district": "Pemi",
+   "notes": "",
+   "source": "WMNF",
+   "trailsnh": "https://trailsnh.com/roads/status/FR-422/road"
+  },
+  {
+   "name": "Upper Haystack Loop",
+   "fr": [
+    "XB443"
+   ],
+   "keys": [
+    "upper haystack loop"
+   ],
+   "status": "closed",
+   "updated": "2026-11-13",
+   "district": "Saco",
+   "notes": "",
+   "source": "WMNF",
+   "trailsnh": "https://trailsnh.com/roads/status/FR-XB443/road"
+  },
+  {
+   "name": "White Ledge Rd",
+   "fr": [
+    "369"
+   ],
+   "keys": [
+    "white ledge",
+    "white ledge road"
+   ],
+   "status": "open",
+   "updated": "2025-11-20",
+   "district": "Saco",
+   "notes": "Will remain open this year.",
+   "source": "WMNF",
+   "trailsnh": "https://trailsnh.com/roads/status/FR-369/road"
+  },
+  {
+   "name": "Wild River Rd",
+   "fr": [
+    "12"
+   ],
+   "keys": [
+    "wild river",
+    "wild river road"
+   ],
+   "status": "closed",
+   "updated": "2023-11-21",
+   "district": "Andro",
+   "notes": "Heavily damaged by December 2023 storm. Closed until repaired.",
+   "source": "WMNF",
+   "trailsnh": "https://trailsnh.com/roads/status/FR-12/road"
+  },
+  {
+   "name": "Zealand Rd",
+   "fr": [
+    "16"
+   ],
+   "keys": [
+    "zealand",
+    "zealand road"
+   ],
+   "status": "closed",
+   "updated": "2026-12-07",
+   "district": "Pemi",
+   "notes": "",
+   "source": "WMNF",
+   "trailsnh": "https://trailsnh.com/roads/status/FR-16/road"
+  }
+ ]
+}
