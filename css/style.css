@@ -62,6 +62,9 @@ button.ghost { border: 1px solid var(--line); background: var(--card); color: va
 .rt-gate { font-size: 0.78rem; margin-top: 5px; }
 .rt-gate.closed { color: #c0392b; } .rt-gate.open { color: #2e7d32; }
 .gate-info { align-self: end; margin: 0 0 4px; }
+.sub-chk { padding-left: 22px; font-size: 0.85rem; color: var(--mute); }
+.rt-veg { display: flex; height: 6px; border-radius: 3px; overflow: hidden; margin-top: 4px; }
+.veg-legend { display: flex; gap: 8px; flex-wrap: wrap; font-size: 0.75rem; margin-top: 4px; }
 .park-slider { grid-template-columns: 9.5em 1fr 4.5em; margin-top: 10px; }
 .rt-park { font-size: 0.8rem; margin-top: 5px; }
 .ease { display: inline-block; padding: 0 6px; border-radius: 9px; color: #fff; font-size: 0.72rem; font-weight: 600; }
@@ -105,3 +108,4 @@ footer { margin-top: 18px; font-size: 0.78rem; color: var(--mute); }
   .leaflet-control-attribution { font-size: 9px; max-width: 70vw; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   #panel.collapsed #controls { display: none; }
 }
+.veg-overlay { image-rendering: pixelated; }
