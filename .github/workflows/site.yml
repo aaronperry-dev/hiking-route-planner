@@ -29,7 +29,7 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: 180
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -87,6 +87,30 @@ jobs:
           path: osm_tiles
           key: osm-tiles-v1-${{ steps.plan.outputs.day }}
 
+      - name: Restore vegetation tiles
+        id: vegcache
+        uses: actions/cache/restore@v4
+        with:
+          path: veg_tiles
+          key: veg-tiles-lf2024-v1
+
+      - name: Build bushwhack-difficulty tiles (LANDFIRE; when missing or forced)
+        id: veg
+        if: steps.vegcache.outputs.cache-hit != 'true' || steps.plan.outputs.force == 'true'
+        continue-on-error: true
+        timeout-minutes: 120
+        run: |
+          pip install --quiet numpy rasterio
+          python -u scripts/build_vegetation.py veg_tiles_new osm_tiles/manifest.json
+          rm -rf veg_tiles && mv veg_tiles_new veg_tiles
+
+      - name: Save vegetation tiles
+        if: steps.veg.outcome == 'success'
+        uses: actions/cache/save@v4
+        with:
+          path: veg_tiles
+          key: veg-tiles-lf2024-v1
+
       - name: Commit updated small data
         run: |
           git config user.name "github-actions[bot]"
@@ -103,6 +127,7 @@ jobs:
           mkdir -p _site
           cp -r index.html css js data .nojekyll _site/
           if [ -d osm_tiles ]; then mkdir -p _site/data/osm && cp -r osm_tiles/* _site/data/osm/; else echo "::warning::No OSM tiles yet — site will use live Overpass (slow) until a tile build succeeds."; fi
+          if [ -d veg_tiles ]; then mkdir -p _site/data/veg && cp -r veg_tiles/* _site/data/veg/; else echo "::warning::No vegetation tiles yet — bushwhacks use slope only."; fi
           du -sh _site _site/data/* 2>/dev/null || true
 
       - uses: actions/upload-pages-artifact@v3
