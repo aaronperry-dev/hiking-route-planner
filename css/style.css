@@ -59,6 +59,17 @@ button.ghost { border: 1px solid var(--line); background: var(--card); color: va
 .rt-stats { display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: 0.85rem; font-variant-numeric: tabular-nums; }
 .rt-bar { display: flex; height: 6px; border-radius: 3px; overflow: hidden; margin-top: 7px; background: var(--line); }
 .rt-note { font-size: 0.78rem; color: var(--warn); margin-top: 5px; }
+.rt-gate { font-size: 0.78rem; margin-top: 5px; }
+.rt-gate.closed { color: #c0392b; } .rt-gate.open { color: #2e7d32; }
+.gate-info { align-self: end; margin: 0 0 4px; }
+#access { margin: 0 0 10px; font-size: 0.85rem; }
+#access .gate { background: var(--card); border: 1px solid var(--line); border-left: 4px solid #c0392b; border-radius: 6px; padding: 7px 9px; margin-bottom: 6px; }
+#access .gate.open { border-left-color: #2e7d32; }
+#access a, #sourcesBody a { color: var(--accent); }
+.badge { display: inline-block; font-size: 0.7rem; padding: 0 5px; border-radius: 4px; background: var(--line); color: var(--mute); margin-left: 4px; }
+#sources { margin: 8px 0; } #sources summary { cursor: pointer; font-weight: 600; }
+#sourcesBody { margin-top: 6px; line-height: 1.45; }
+#sourcesBody table { width: 100%; border-collapse: collapse; } #sourcesBody td { padding: 3px 4px; border-bottom: 1px solid var(--line); vertical-align: top; }
 
 .detail-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
 #profile { width: 100%; height: 170px; background: var(--card); border: 1px solid var(--line); border-radius: 8px; touch-action: none; }
