@@ -1,5 +1,6 @@
 // Synthetic-mountain test for the routing core:  node test/test_router.mjs
 import { buildGraph, CLS } from '../js/graph.js';
+import { conflate } from '../js/conflate.js';
 import { OffTrailGrid } from '../js/bushwhack.js';
 import { Router, planRoutes } from '../js/router.js';
 import { bboxAround, haversine } from '../js/geo.js';
@@ -20,6 +21,7 @@ const way = (pts, tags, ids) => { const nodes = ids || pts.map(([la, lo]) => nod
 // Roads: E-W road 5 km south, N-S road 5 km east
 const sRoad = way(line([PK.lat - 0.045, PK.lon - 0.07], [PK.lat - 0.045, PK.lon + 0.07], 40), { highway: 'secondary', name: 'Notch Road' });
 const eRoad = way(line([PK.lat - 0.04, PK.lon + 0.065], [PK.lat + 0.04, PK.lon + 0.065], 40), { highway: 'unclassified', name: 'East Road' });
+way(null, { highway: 'unclassified', name: 'East Road' }, [sRoad[sRoad.length - 1], eRoad[0]]);
 const summitId = node(PK.lat, PK.lon, { natural: 'peak', name: 'Test Mountain', ele: '1500' });
 // Maintained trail from south road (node index 20) straight to summit
 const sTH = sRoad[20];
@@ -44,16 +46,16 @@ const osm = { elements: els };
 const b = bboxAround(PK.lat, PK.lon, 6000);
 const fmt = (r) => `${r.start.name} → ${r.end.name}: ${(r.stats.total.dist / 1609.344).toFixed(2)} mi, +${Math.round(r.stats.total.gain * 3.28084)} ft, book ${(r.stats.total.book / 3600).toFixed(2)} h, offtrail ${(r.stats.total.byCls[CLS.OFFTRAIL] / 1609.344).toFixed(2)} mi, overlap ${(r.stats.overlap * 100).toFixed(0)}%\n   up: ${r.upCues.map((c) => c.label).join(' > ')}\n   down: ${r.downCues.map((c) => c.label).join(' > ')}`;
 
-const MULT = [1, 1.15, 1.6, 1.05, 1.1, 3, 1.5];
-async function run(label, gopts, ropts, popts) {
+const MULT = [1, 1.15, 1.6, 1.05, 1.1, 3, 1.5, 1.3];
+async function run(label, gopts, ropts, popts, data = osm) {
   const t0 = performance.now();
-  const g = buildGraph(osm, { elevAt, peak: { lat: PK.lat, lon: PK.lon, osmId: summitId }, ...gopts });
+  const g = buildGraph(data, { elevAt, peak: { lat: PK.lat, lon: PK.lon, osmId: summitId }, bbox: b, ...gopts });
   const grid = gopts.bushwhack ? new OffTrailGrid(b, 60, elevAt, g) : null;
   const router = new Router(g, grid, { mult: MULT, maxSlopeDeg: 40, ...ropts });
   const routes = await planRoutes(router, g.summit, g.trailheads, { topN: 3, reusePenalty: 6, minSep: 400, ...popts });
   console.log(`\n== ${label}  (${g.n} nodes, ${g.trailheads.length} starts, grid ${grid ? grid.rows + 'x' + grid.cols : '-'}, ${(performance.now() - t0).toFixed(0)} ms)`);
   routes.forEach((r, i) => console.log(` ${i + 1}. ${fmt(r)}`));
-  return { routes, grid };
+  return { routes, grid, g };
 }
 
 const assert = (c, m) => { if (!c) { console.error('FAIL:', m); process.exitCode = 1; } else console.log('ok -', m); };
@@ -77,3 +79,49 @@ try {
   assert(false, 'trailless summit throws');
 } catch (err) { assert(/bushwhack/.test(err.message), 'trailless summit throws helpful error'); }
 
+
+// ================= gates + agency conflation =================
+// A gated forest road (ref FR 16) runs north from Notch Road to a trailhead lot; a trail goes on to the summit.
+const gateNode = sRoad[30];
+const gRoadIds = way(line([PK.lat - 0.045, PK.lon + 0.0144], [PK.lat - 0.02, PK.lon + 0.0144], 10), { highway: 'unclassified', name: 'Gate Brook Road', ref: 'FR 16' });
+way(null, { highway: 'unclassified', name: 'Gate Brook Road', ref: 'FR 16' }, [gateNode, gRoadIds[0]]);
+node(PK.lat - 0.0199, PK.lon + 0.0145, { amenity: 'parking', name: 'Gate Brook Trailhead' });
+way(null, { highway: 'path', name: 'Gate Brook Trail' }, [gRoadIds[gRoadIds.length - 1],
+  ...line([PK.lat - 0.02, PK.lon + 0.0144], [PK.lat, PK.lon], 12).slice(1, -1).map(([a, c]) => node(a, c)), summitId]);
+const status = { roads: [{ name: 'Gate Brook Rd', fr: ['16'], keys: ['gate brook road'], status: 'closed', updated: '2026-12-07', trailsnh: 'x' }] };
+const osm2 = structuredClone({ elements: els });
+// agency: USFS knows South Trail as "SOUTH RIDGE TRAIL"; NH GRANIT has a west trail OSM lacks
+const ag = { features: [
+  ['fs', { n: 'SOUTH RIDGE TRAIL', no: '42' }, line([PK.lat - 0.045, PK.lon + 0.00005], [PK.lat, PK.lon + 0.00005], 40).map(([a, c]) => [c, a])],
+  ['nh', { n: 'Western Slide Path' }, line([PK.lat, PK.lon - 0.045], [PK.lat, PK.lon], 40).map(([a, c]) => [c, a])],
+  ['fr', { r: '16', n: 'GATE BROOK' }, line([PK.lat - 0.045, PK.lon + 0.0144], [PK.lat - 0.02, PK.lon + 0.0144], 5).map(([a, c]) => [c, a])],
+] };
+// west end needs a road so the agency trail is reachable
+way(line([PK.lat - 0.02, PK.lon - 0.0451], [PK.lat + 0.02, PK.lon - 0.0451], 8), { highway: 'secondary', name: 'West Road' });
+const osm3 = structuredClone({ elements: els });
+const rep3 = conflate(osm3, ag, status, b);
+console.log('\nconflate report:', { confirmed: rep3.confirmed, renamed: rep3.renamed, added: rep3.added, gated: [...rep3.gated.keys()] });
+assert(rep3.renamed.some((r) => r.agency === 'South Ridge Trail'), 'USFS name difference detected and smart-cased');
+assert(rep3.added.some((a) => a.name === 'Western Slide Path' && a.m > 2000), 'agency-only trail added');
+assert(rep3.gated.has(0), 'FR 16 road matched to WMNF status entry');
+
+const cur = await run('current gates, conflated', { includeHerd: false, includeAbandoned: false, roadStatus: status, roadMode: 'current' }, { objective: 'distance' }, { shape: 'best', topN: 6 }, osm3);
+const starts = cur.g.trailheads.map((t) => t.kind + ':' + t.name);
+console.log(' starts:', starts.join(' | '));
+assert(!starts.some((s) => s.includes('Gate Brook Trailhead')), 'trailhead behind closed gate is not offered');
+assert(starts.some((s) => s.startsWith('gate:Gate: Gate Brook Road')), 'gate is offered as a start');
+const viaGate = cur.routes.find((r) => r.start.kind === 'gate');
+assert(viaGate && viaGate.gates[0].closed && viaGate.gates[0].walk > 2000, 'gate route walks the closed road');
+assert(cur.routes.some((r) => r.upCues.some((c) => c.label === 'South Ridge Trail' && c.official.startsWith('USFS'))), 'route uses USFS trail name');
+assert(cur.routes.some((r) => r.upCues.some((c) => c.cls === CLS.AGENCY)), 'agency-only trail is routable');
+const sum = await run('summer: all gates open', { includeHerd: false, includeAbandoned: false, roadStatus: status, roadMode: 'summer' }, { objective: 'distance' }, { shape: 'best', topN: 6 }, structuredClone(osm3));
+assert(sum.g.trailheads.some((t) => t.name === 'Gate Brook Trailhead'), 'summer mode offers the trailhead past the gate');
+const noAg = await run('agency trails off', { includeHerd: false, includeAbandoned: false, includeAgency: false, roadStatus: status }, { objective: 'distance' }, { shape: 'best', topN: 6 }, structuredClone(osm3));
+assert(!noAg.routes.some((r) => r.upCues.some((c) => c.cls === CLS.AGENCY)), 'agency toggle removes agency-only trails');
+
+if (process.env.DUMP) {
+  const fs = await import('node:fs');
+  fs.writeFileSync(process.env.DUMP + '/osm.json', JSON.stringify({ elements: els }));
+  fs.writeFileSync(process.env.DUMP + '/agency.json', JSON.stringify(ag.features));
+  fs.writeFileSync(process.env.DUMP + '/status.json', JSON.stringify(status));
+}
