@@ -21,7 +21,8 @@ jobs:
         with:
           python-version: "3.12"
       - name: Fetch NH + ME peaks from OpenStreetMap
-        run: python scripts/build_peaks.py
+        timeout-minutes: 25
+        run: python -u scripts/build_peaks.py
       - name: Commit if changed
         run: |
           git config user.name "github-actions[bot]"
