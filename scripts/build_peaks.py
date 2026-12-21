@@ -13,11 +13,15 @@ import urllib.request
 from pathlib import Path
 
 ENDPOINTS = [
+    "https://maps.mail.ru/osm/tools/overpass/api/interpreter",
     "https://overpass-api.de/api/interpreter",
     "https://overpass.private.coffee/api/interpreter",
-    "https://maps.mail.ru/osm/tools/overpass/api/interpreter",
 ]
-QUERY = """[out:json][timeout:300];
+
+
+def log(*a):
+    print(*a, flush=True)
+QUERY = """[out:json][timeout:180];
 area["ISO3166-2"="US-{st}"]["admin_level"="4"]->.a;
 node["natural"~"^(peak|volcano)$"]["name"](area.a);
 out body;"""
@@ -26,17 +30,33 @@ OUT = Path(__file__).resolve().parent.parent / "data" / "peaks.json"
 
 def overpass(query: str) -> dict:
     last = None
-    for attempt in range(3):
+    data = urllib.parse.urlencode({"data": query}).encode()
+    for attempt in range(4):
         for url in ENDPOINTS:
+            host = urllib.parse.urlparse(url).netloc
+            t0 = time.time()
             try:
-                data = urllib.parse.urlencode({"data": query}).encode()
-                req = urllib.request.Request(url, data=data, headers={"User-Agent": "summit-route-finder/1.0"})
-                with urllib.request.urlopen(req, timeout=360) as r:
-                    return json.load(r)
+                req = urllib.request.Request(url, data=data, headers={
+                    "User-Agent": "summit-route-finder/1.1 (github.com/aaronperry-dev)",
+                    "Accept": "application/json",
+                })
+                with urllib.request.urlopen(req, timeout=240) as r:
+                    body = r.read()
+                try:
+                    j = json.loads(body)
+                except ValueError:
+                    # mirrors return HTML/XML error pages (rate limit, timeout) with HTTP 200
+                    raise RuntimeError("non-JSON reply: " + body[:160].decode("utf-8", "replace").replace("\n", " "))
+                if j.get("remark") and not j.get("elements"):
+                    raise RuntimeError(f"server remark: {j['remark'][:160]}")
+                log(f"  {host}: OK in {time.time() - t0:.0f}s ({len(j.get('elements', []))} elements)")
+                return j
             except Exception as e:  # noqa: BLE001
                 last = e
-                print(f"  {url} failed: {e}", file=sys.stderr)
-        time.sleep(20 * (attempt + 1))
+                log(f"  {host} failed after {time.time() - t0:.0f}s: {e}")
+        wait = 30 * (attempt + 1)
+        log(f"  all mirrors failed (round {attempt + 1}); waiting {wait}s")
+        time.sleep(wait)
     raise RuntimeError(f"All Overpass endpoints failed: {last}")
 
 
@@ -55,7 +75,7 @@ def parse_ele(v):
 def main():
     peaks, seen = [], set()
     for st in ("NH", "ME"):
-        print(f"Fetching {st} peaks…")
+        log(f"Fetching {st} peaks…")
         j = overpass(QUERY.format(st=st))
         for el in j.get("elements", []):
             key = (el["id"],)
@@ -70,13 +90,13 @@ def main():
                 "e": parse_ele(t.get("ele")),
                 "s": st,
             })
-        print(f"  {st}: {sum(1 for p in peaks if p['s'] == st)} peaks")
+        log(f"  {st}: {sum(1 for p in peaks if p['s'] == st)} peaks")
     peaks.sort(key=lambda p: (-(p["e"] or 0), p["n"]))
     if len(peaks) < 500:
         raise SystemExit(f"Only {len(peaks)} peaks returned — refusing to overwrite the index.")
     OUT.parent.mkdir(parents=True, exist_ok=True)
     OUT.write_text(json.dumps(peaks, separators=(",", ":"), ensure_ascii=False))
-    print(f"Wrote {len(peaks)} peaks to {OUT}")
+    log(f"Wrote {len(peaks)} peaks to {OUT}")
 
 
 if __name__ == "__main__":
