@@ -186,7 +186,8 @@ $('#legend').innerHTML = [CLS.TRAIL, CLS.HERD, CLS.ABANDONED, CLS.AGENCY, CLS.TR
 
 // ---------- run
 $('#go').addEventListener('click', run);
-async function run() {
+async function run(auto) {
+  state.autoBush = auto === true;
   if (!state.peak) { status('Pick a mountain first (search, or tap the map).', true); return; }
   const o = readOptions();
   const btn = $('#go');
@@ -261,10 +262,18 @@ async function run() {
     status(`Found ${state.routes.length} option${state.routes.length === 1 ? '' : 's'} from ${g.trailheads.length} start points (map data ${state.timing.data != null ? (state.timing.data / 1000).toFixed(1) + ' s' : '—'}${state.osmSource?.kind === 'tiles' ? ', pre-built' : ', live'}; routing ${(state.timing.route / 1000).toFixed(1)} s). `
       + `Agency data: ${rp.confirmed} OSM trails confirmed, ${rp.renamed.length} name differences, ${rp.added.length} missing segments added. `
       + `${rp.statusInArea.length} WMNF-listed road${rp.statusInArea.length === 1 ? '' : 's'} in area${closedHere ? ' (closed sections routed as walk-in)' : ''}.`
+      + (state.autoBush ? ' ⚠ No trail reaches this summit, so bushwhack routing was turned on.' : '')
       + (o.bushwhack ? (state.veg ? ' Bushwhacks weighted by LANDFIRE vegetation density and slope.' : o.vegAware ? ' No vegetation data published yet — bushwhacks weighted by slope only.' : '') : ''));
     renderSources(agency.manifest, roadStatus, rp);
   } catch (e) {
     console.error(e);
+    if (/No mapped trail comes within/.test(e.message) && !$('#incBush').checked) {
+      // trailless summit: switch bushwhacking on and go again instead of stopping
+      $('#incBush').checked = true;
+      btn.disabled = false;
+      status('No trail reaches this summit — turning on bushwhack routing…');
+      return run(true);
+    }
     status(e.message || String(e), true);
   } finally {
     btn.disabled = false;
@@ -528,12 +537,21 @@ function prefetch(peak, o = readOptions()) {
   const tick = () => pf.showProgress && progress(pf);
   pf.osm = (async () => {
     if (!o.liveOsm) {
-      const t = await loadOsmTiles(b, (d, n) => { pf.prog.osm = [d, n]; tick(); }).catch(() => null);
+      let t;
+      try {
+        t = await loadOsmTiles(b, (d, n) => { pf.prog.osm = [d, n]; tick(); });
+      } catch (e) {
+        // inside NH/ME: don't silently fall back to the slow public server
+        throw new Error(`Couldn't download the trail data (${e.message}). Check your connection and tap Find routes to try again.`);
+      }
       if (t) return { osm: { elements: t.elements }, source: { kind: 'tiles', manifest: t.manifest, tiles: t.tiles } };
     }
     pf.prog.osm = [0, -1];   // live query
     tick();
-    const live = await fetchArea(b);
+    let live;
+    try { live = await fetchArea(b); } catch (e) {
+      throw new Error(`The live OpenStreetMap server didn't respond (${e.message}). It's often busy; try again in a minute${o.liveOsm ? ', or turn off “Live OpenStreetMap query” under Advanced' : ''}.`);
+    }
     return { osm: live, source: { kind: 'live', at: new Date() } };
   })();
   pf.dem = state.dem.load(b, (d, n) => { pf.prog.dem = [d, n]; tick(); });

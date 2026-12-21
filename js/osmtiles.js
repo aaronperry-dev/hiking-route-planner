@@ -3,19 +3,37 @@
 let manifestP = null;
 const tileCache = new Map();
 
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+// fetch JSON with retries: phones on cell data drop requests now and then
+async function getJSON(url, tries = 4, opts = {}) {
+  let last;
+  for (let k = 0; k < tries; k++) {
+    try {
+      const r = await fetch(url, opts);
+      if (r.status === 404) return null;               // genuinely absent: don't retry
+      if (!r.ok) throw new Error(`HTTP ${r.status}`);
+      return await r.json();
+    } catch (e) {
+      last = e;
+      await sleep(400 * 2 ** k);
+    }
+  }
+  throw new Error(`${url.split('/').pop()}: ${last?.message || 'network error'}`);
+}
+
 export function loadOsmManifest() {
   if (!manifestP)
-    manifestP = fetch('data/osm/manifest.json', { cache: 'no-cache' })
-      .then((r) => (r.ok ? r.json() : null))
-      .catch(() => null);
+    manifestP = getJSON('data/osm/manifest.json', 4, { cache: 'no-cache' })
+      .catch((e) => { manifestP = null; throw e; });   // never remember a failure
   return manifestP;
 }
 
 function fetchTile(k) {
   if (!tileCache.has(k))
-    tileCache.set(k, fetch(`data/osm/t/${k}.json`).then((r) => {
-      if (!r.ok) throw new Error(`tile ${k}: HTTP ${r.status}`);
-      return r.json();
+    tileCache.set(k, getJSON(`data/osm/t/${k}.json`).then((d) => {
+      if (!d) throw new Error(`tile ${k} missing`);
+      return d;
     }).catch((e) => { tileCache.delete(k); throw e; }));
   return tileCache.get(k);
 }
@@ -30,7 +48,9 @@ export function tilesFor(m, b) {
 }
 
 /**
- * @returns {Promise<{elements:Array, manifest:object, tiles:number}|null>} null when no prebuilt data exists
+ * @returns {Promise<{elements:Array, manifest:object, tiles:number}|null>}
+ *   null only when no prebuilt data covers this area (caller may then use live Overpass);
+ *   throws on network failure so the caller can offer a retry instead of the slow fallback.
  */
 export async function loadOsmTiles(b, onProgress = () => {}) {
   const m = await loadOsmManifest();
