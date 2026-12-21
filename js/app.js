@@ -5,6 +5,7 @@ import { buildGraph, findPeakNode, CLS, CLS_LABEL, CLS_COLOR, isFoot } from './g
 import { conflate, SRC_LABEL } from './conflate.js';
 import { loadAgencyFeatures, loadManifest, loadRoadStatus } from './agency.js';
 import { loadOsmTiles, loadOsmManifest } from './osmtiles.js';
+import { loadVegetation, loadVegManifest, vegLabel, vegColor } from './vegetation.js';
 import { OffTrailGrid } from './bushwhack.js';
 import { Router, planRoutes } from './router.js';
 import { profileData, drawProfile, attachProfileHover } from './profile.js';
@@ -47,9 +48,11 @@ const layers = {
   trailheads: L.layerGroup().addTo(map),
   route: L.layerGroup().addTo(map),
   marks: L.layerGroup().addTo(map),
+  veg: L.layerGroup().addTo(map),
 };
 L.control.layers(base, {
   'Trail network': layers.network, 'Start points': layers.trailheads, 'Selected route': layers.route,
+  'Bushwhack difficulty (vegetation)': layers.veg,
 }, { collapsed: true }).addTo(map);
 const hoverMarker = L.circleMarker([0, 0], { radius: 6, color: '#000', weight: 2, fillColor: '#ffeb3b', fillOpacity: 1 });
 
@@ -167,7 +170,7 @@ function readOptions() {
   return {
     objective: $('#objective').value, shape: $('#shape').value,
     includeHerd: $('#incHerd').checked, includeAbandoned: $('#incAband').checked, bushwhack: $('#incBush').checked,
-    includeAgency: $('#incAgency').checked, roadMode: $('#roadMode').value,
+    includeAgency: $('#incAgency').checked, roadMode: $('#roadMode').value, vegAware: $('#vegAware').checked,
     liveOsm: $('#liveOsm').checked,
     vehicle: $('#vehicle').value, parkingMode: $('#parkMode').value, parkWeightM: v('parkW') * 1609.344,
     radiusKm: v('radius'), spacing: v('spacing'), maxSlopeDeg: v('maxSlope'), reusePenalty: v('reuse'),
@@ -219,7 +222,19 @@ async function run() {
     });
     state.graph = g;
     let grid = null;
-    if (o.bushwhack) { status('Building off-trail terrain grid…'); await tick(); grid = new OffTrailGrid(b, o.spacing, elevAt, g); }
+    layers.veg.clearLayers();
+    state.veg = null;
+    if (o.bushwhack) {
+      let veg = null;
+      if (o.vegAware) {
+        status('Loading vegetation (bushwhack difficulty)…');
+        veg = await (pf.veg ||= loadVegetation(b));
+      }
+      state.veg = veg;
+      status('Building off-trail terrain grid…'); await tick();
+      grid = new OffTrailGrid(b, o.spacing, elevAt, { water: g.water, wetland: g.wetland, cliffs: g.cliffs, veg });
+      if (veg && grid.vegKnown) drawVegOverlay(grid);
+    }
     const router = new Router(g, grid, { objective: o.objective, mult: o.mult, maxSlopeDeg: o.maxSlopeDeg });
 
     let fixedStart = null;
@@ -245,7 +260,8 @@ async function run() {
     const rp = state.report, closedHere = g.ways.filter((w) => w.closed).length;
     status(`Found ${state.routes.length} option${state.routes.length === 1 ? '' : 's'} from ${g.trailheads.length} start points (map data ${state.timing.data != null ? (state.timing.data / 1000).toFixed(1) + ' s' : '—'}${state.osmSource?.kind === 'tiles' ? ', pre-built' : ', live'}; routing ${(state.timing.route / 1000).toFixed(1)} s). `
       + `Agency data: ${rp.confirmed} OSM trails confirmed, ${rp.renamed.length} name differences, ${rp.added.length} missing segments added. `
-      + `${rp.statusInArea.length} WMNF-listed road${rp.statusInArea.length === 1 ? '' : 's'} in area${closedHere ? ' (closed sections routed as walk-in)' : ''}.`);
+      + `${rp.statusInArea.length} WMNF-listed road${rp.statusInArea.length === 1 ? '' : 's'} in area${closedHere ? ' (closed sections routed as walk-in)' : ''}.`
+      + (o.bushwhack ? (state.veg ? ' Bushwhacks weighted by LANDFIRE vegetation density and slope.' : o.vegAware ? ' No vegetation data published yet — bushwhacks weighted by slope only.' : '') : ''));
     renderSources(agency.manifest, roadStatus, rp);
   } catch (e) {
     console.error(e);
@@ -330,6 +346,7 @@ function renderResults() {
         <span>book ${fmt.time(t.book)}</span><span>steepest ${fmt.pct(t.maxGrade)}</span>
       </div>
       <div class="rt-bar">${bar}</div>
+      ${vegBar(r.stats.total.vegBands)}
       ${parkLine(r.start, r.end !== r.start ? 'Start' : '')}${r.end !== r.start ? parkLine(r.end, 'Finish') : ''}
       ${gateNotes}
       ${notes.map((n) => `<div class="rt-note">${escapeHTML(n)}</div>`).join('')}`;
@@ -387,6 +404,7 @@ function selectRoute(i) {
 function cueTable(title, cls, cues, s) {
   const rows = cues.map((c) => `<tr>
     <td><span class="dot" style="background:${CLS_COLOR[c.cls]}"></span>${escapeHTML(c.label)}${c.cls === CLS.OFFTRAIL ? ` <small>(head ${c.bearing})</small>` : ''}
+      ${c.veg ? `<br><small style="color:${vegColor(c.veg)}">● ${vegLabel(c.veg)}</small>` : ''}
       ${c.closed ? '<span class="badge" style="color:#c0392b">closed to cars</span>' : ''}
       ${c.official ? `<span class="badge" title="${escapeHTML(c.official)}">${escapeHTML(c.official.split(':')[0])} ✓</span>` : ''}
       ${c.cls !== CLS.TRAIL && c.cls !== CLS.OFFTRAIL ? `<br><small>${CLS_LABEL[c.cls]}</small>` : ''}
@@ -452,6 +470,10 @@ function renderSources(manifest, rs, report) {
       rows.push(`<tr><td><a href="${m.url}" target="_blank" rel="noopener">${escapeHTML(m.name)}</a>${m.stale ? ' <span class="badge">stale</span>' : ''}</td>
         <td>${m.features.toLocaleString()} features${m.newest_edit ? `, newest edit ${m.newest_edit}` : ''}; fetched ${m.fetched}<br><small>${escapeHTML(m.license)}</small></td></tr>`);
   else rows.push('<tr><td>Agency trail GIS</td><td>not built yet — run “Build data and deploy site” with Force rebuild</td></tr>');
+  if (state.veg?.manifest || state.vegManifest) {
+    const vm = state.veg?.manifest || state.vegManifest;
+    rows.push(`<tr><td>LANDFIRE 2024 vegetation (bushwhack difficulty)</td><td>${vm.tiles.length} tiles; built ${vm.built}<br><small>canopy density, canopy base height, vegetation cover · public domain</small></td></tr>`);
+  }
   let extra = '';
   if (report) {
     const added = report.added.slice(0, 8).map((a) => `${escapeHTML(a.name)} (${SRC_LABEL[a.src]}, ${fmt.dist(a.m)})`).join('; ');
@@ -517,6 +539,7 @@ function prefetch(peak, o = readOptions()) {
   pf.dem = state.dem.load(b, (d, n) => { pf.prog.dem = [d, n]; tick(); });
   pf.agency = loadAgencyFeatures(b);
   pf.status = loadRoadStatus();
+  if (o.bushwhack && o.vegAware) pf.veg = loadVegetation(b);
   Promise.all([pf.osm, pf.dem, pf.agency, pf.status])
     .then(() => { pf.ready = performance.now(); })
     .catch(() => { pf.failed = true; if (state.pf === pf) state.pf = null; });
@@ -533,3 +556,36 @@ function progress(pf) {
 
 // start downloading as soon as the peak (or search radius / data source) changes
 for (const id of ['radius', 'liveOsm']) document.getElementById(id)?.addEventListener('change', () => { if (state.peak) prefetch(state.peak); });
+
+// ---------- vegetation
+function vegBar(b) {
+  if (!b) return '';
+  const tot = b.reduce((a, c) => a + c, 0);
+  if (tot < 30) return '';
+  const names = ['open woods', 'moderate', 'thick', 'very thick'], cols = ['#2e7d32', '#c0ca33', '#fb8c00', '#c62828'];
+  const bar = b.map((d, k) => (d > 0 ? `<span style="flex:${d};background:${cols[k]}" title="${names[k]} ${fmt.dist(d)}"></span>` : '')).join('');
+  const top = b.map((d, k) => [d, k]).filter(([d]) => d / tot >= 0.15).sort((x, y) => y[0] - x[0])
+    .map(([d, k]) => `${Math.round((100 * d) / tot)}% ${names[k]}`).join(' · ');
+  return `<div class="rt-park">🌲 Bushwhack vegetation: ${top}</div><div class="rt-veg">${bar}</div>`;
+}
+
+function drawVegOverlay(grid) {
+  const c = document.createElement('canvas');
+  c.width = grid.cols; c.height = grid.rows;
+  const ctx = c.getContext('2d'), img = ctx.createImageData(grid.cols, grid.rows);
+  const rgb = (h) => [parseInt(h.slice(1, 3), 16), parseInt(h.slice(3, 5), 16), parseInt(h.slice(5, 7), 16)];
+  const pal = ['#2e7d32', '#c0ca33', '#fb8c00', '#c62828'].map(rgb);
+  for (let r = 0; r < grid.rows; r++)
+    for (let k = 0; k < grid.cols; k++) {
+      const i = r * grid.cols + k, o = ((grid.rows - 1 - r) * grid.cols + k) * 4, v = grid.veg[i];
+      if (grid.blocked[i]) { img.data.set([30, 100, 200, 120], o); continue; }
+      const band = v < 1.35 ? 0 : v < 2 ? 1 : v < 3 ? 2 : 3;
+      img.data.set([...pal[band], band === 0 ? 40 : 95], o);
+    }
+  ctx.putImageData(img, 0, 0);
+  const half = [grid.dLat / 2, grid.dLon / 2];
+  L.imageOverlay(c.toDataURL(), [[grid.lat0 - half[0], grid.lon0 - half[1]], [grid.lat(grid.rows - 1) + half[0], grid.lon(grid.cols - 1) + half[1]]],
+    { opacity: 0.8, interactive: false, className: 'veg-overlay' }).addTo(layers.veg);
+}
+loadVegManifest().then((m) => { state.vegManifest = m; });
+$('#legend').insertAdjacentHTML('beforeend', '<div class="veg-legend">Bushwhack overlay: <span style="color:#2e7d32">■ open</span><span style="color:#c0ca33">■ moderate</span><span style="color:#fb8c00">■ thick</span><span style="color:#c62828">■ very thick</span></div>');

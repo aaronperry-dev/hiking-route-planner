@@ -135,8 +135,11 @@ export class Router {
         const d = dr && dc ? grid.dd : dr ? grid.dy : grid.dx;
         const dz = grid.elev[c2] - za;
         if (Math.abs(dz) > d * this.tanMax) continue;
+        // vegetation/wetland difficulty × steepness: a 35% grade doubles off-trail effort,
+        // so bushwhacks favor open woods and gentler lines (on top of the objective's climb cost)
+        const sl = Math.abs(dz) / d;
         cb(T + c2, this.edgeKey(x, T + c2), d, dz > 0 ? dz : 0, dz < 0 ? -dz : 0, CLS.OFFTRAIL,
-          (grid.mult[c] + grid.mult[c2]) * 0.5);
+          (grid.mult[c] + grid.mult[c2]) * 0.5 * (1 + (sl / 0.35) ** 2));
       }
     }
     for (let k = this.cellOff[c]; k < this.cellOff[c + 1]; k++) this._linkCb(this.cellNodes[k], x, c, cb, false);
@@ -197,7 +200,10 @@ export class Router {
     let best = null;
     this.forEachNeighbor(x, (yy, key, d, gXY, gYX, cls) => {
       if (yy === y && (!best || d < best.d))
-        best = { key, d, gain: gXY, loss: gYX, cls, way: key < this.g.E ? this.g.eW[key] : -1 };
+        best = {
+          key, d, gain: gXY, loss: gYX, cls, way: key < this.g.E ? this.g.eW[key] : -1,
+          veg: x >= this.T && y >= this.T ? (this.grid.veg[x - this.T] + this.grid.veg[y - this.T]) / 2 : null,
+        };
     });
     return best;
   }
@@ -347,7 +353,11 @@ export function legStats(leg) {
   for (const st of leg.steps) {
     s.dist += st.d; s.gain += st.gain; s.loss += st.loss;
     s.byCls[st.cls] += st.d;
-    s.book += (st.d / BOOK_SPEED) * PACE[st.cls] + st.gain * BOOK_CLIMB;
+    s.book += (st.d / BOOK_SPEED) * PACE[st.cls] * (st.veg ? Math.min(2.5, 0.7 + 0.3 * st.veg) : 1) + st.gain * BOOK_CLIMB;
+    if (st.veg != null) {
+      const band = st.veg < 1.35 ? 0 : st.veg < 2 ? 1 : st.veg < 3 ? 2 : 3;
+      (s.vegBands ||= [0, 0, 0, 0])[band] += st.d;
+    }
   }
   // steepest sustained grade over ≥ 400 m (≈ quarter mile)
   const cum = [0];
@@ -364,7 +374,9 @@ export function legStats(leg) {
 
 export function summarize(legs) {
   const [a, d] = legs.map(legStats);
+  const vb = a.vegBands || d.vegBands ? [0, 1, 2, 3].map((k) => (a.vegBands?.[k] || 0) + (d.vegBands?.[k] || 0)) : null;
   const tot = {
+    vegBands: vb,
     dist: a.dist + d.dist, gain: a.gain + d.gain, loss: a.loss + d.loss, book: a.book + d.book,
     byCls: a.byCls.map((v, i) => v + d.byCls[i]), maxGrade: Math.max(a.maxGrade, d.maxGrade),
   };
@@ -391,6 +403,7 @@ export function cueSheet(router, leg) {
       cues.push(cur);
     }
     cur.d += st.d; cur.gain += st.gain; cur.loss += st.loss; cur.i1 = i + 1;
+    if (st.veg != null) { cur.vegD = (cur.vegD || 0) + st.d; cur.vegSum = (cur.vegSum || 0) + st.veg * st.d; }
   });
   // merge tiny fragments (< 60 m) into the previous cue
   const merged = [];
@@ -403,6 +416,7 @@ export function cueSheet(router, leg) {
   for (const c of merged) {
     const a = leg.pts[c.i0], b = leg.pts[c.i1];
     c.bearing = compass(bearing(a[0], a[1], b[0], b[1]));
+    if (c.vegD) c.veg = c.vegSum / c.vegD;
   }
   return merged;
 }

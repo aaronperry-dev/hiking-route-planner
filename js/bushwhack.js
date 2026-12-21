@@ -29,6 +29,31 @@ export class OffTrailGrid {
         if (Number.isFinite(z)) this.elev[i] = z;
         else this.blocked[i] = 1;
       }
+    // vegetation difficulty (LANDFIRE): mean of 5 samples per cell; water blocks the cell;
+    // thick growth near treeline (krummholz) is much harder still
+    this.veg = new Float32Array(this.size).fill(1);
+    this.vegKnown = 0;
+    if (features.veg) {
+      const qLat = this.dLat / 4, qLon = this.dLon / 4;
+      const KRUMM = features.krummholzElev ?? 1340;
+      for (let r = 0; r < this.rows; r++)
+        for (let c = 0; c < this.cols; c++) {
+          const i = r * this.cols + c, la = this.lat(r), lo = this.lon(c);
+          const center = features.veg.at(la, lo);
+          if (center === Infinity) { this.blocked[i] = 1; continue; }
+          let sum = 0, k = 0;
+          for (const [a, b] of [[0, 0], [qLat, qLon], [-qLat, qLon], [qLat, -qLon], [-qLat, -qLon]]) {
+            const v = features.veg.at(la + a, lo + b);
+            if (v != null && v !== Infinity) { sum += v; k++; }
+          }
+          if (!k) continue;
+          let v = sum / k;
+          if (this.elev[i] > KRUMM && v > 1.8) v *= 1.6;
+          this.veg[i] = v;
+          this.mult[i] = v;
+          this.vegKnown++;
+        }
+    }
     for (const ring of features.water || []) {
       this._line(ring, (i) => (this.blocked[i] = 1));
       if (isClosed(ring)) this._fill(ring, (i) => (this.blocked[i] = 1));
