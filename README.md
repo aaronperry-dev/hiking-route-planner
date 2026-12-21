@@ -52,6 +52,38 @@ Each option shows distance, gain, AMC book time (off-trail and abandoned section
 
 The URL hash stores the peak and settings, so a link reopens the same setup.
 
+
+## Gate status and agency trail data (v2)
+
+The page now combines four kinds of data. All of them are public, and a GitHub Action refreshes them on a schedule.
+
+| Data | Source | Refresh | Used for |
+|---|---|---|---|
+| Forest road gates | [WMNF Forest Roads Status](https://www.fs.usda.gov/r09/whitemountain/alerts/forest-roads-status), public domain | every 6 h (commits only when something changed) | closed roads can be walked but not driven; trailheads behind a gate are dropped; the gate becomes a start point |
+| Your own gates | `data/road_overrides.json` | on each run | state, town or private gates that WMNF doesn't list |
+| USFS NFS Trails + Roads | USFS EDW ArcGIS services (CC0) | weekly | official trail names, FR-number road matching |
+| USGS National Digital Trails | partnerships.nationalmap.gov (multi-agency) | weekly | coverage across NH and ME, especially Maine |
+| NH GRANIT Recreational Trails | NH Fish & Game via nhgeodata.unh.edu | weekly | NH trails missing from OSM |
+| Appalachian Trail centerline | NPS / ATC | weekly | official AT alignment |
+
+**Crowd road reports (TrailsNH).** TrailsNH's road data is © TrailsNH (CC-BY-NC-ND 4.0), and its usage policy forbids bulk copying or derived datasets. So it is **linked, not copied**: every gated road on a route links to its TrailsNH page for the latest hiker reports. If the site owner gives permission, a feed could be added to `build_road_status.py`.
+
+**Gaia GPS.** There is no public API, and its terms don't allow extracting its data. Its trail layers are built on the same public sources used here. GPX exports import into Gaia.
+
+### How the data is merged (`js/conflate.js`)
+
+* **Matching.** OSM trails are compared with agency lines by sampling every 20 m. A trail counts as matched when at least half its samples lie within 25 m of an agency line. A matched trail gets an official badge in the directions. On National Forest trails the USFS name wins; any other name is shown as "also mapped as …".
+* **Missing trails.** Any stretch of agency trail of 120 m or more with no OSM trail within 25 m is added as an **agency-mapped trail** (teal, ×1.3 penalty by default, and can be switched off). Its ends snap to the nearest OSM node within 40 m. Sources are checked in priority order (USFS → AT → GRANIT → USGS), so the same trail isn't added twice.
+* **Gated roads.** Roads match a WMNF entry three ways: by an OSM `ref` such as `FR 16`, by lying on the USFS road with that FR number, or by name. A name match counts only inside the WMNF area, and only if that FR number exists nearby.
+* **Car reachability.** The router floods outward over open roads, starting from major highways and from roads at the edge of the search area. Starts that a car can't reach are dropped.
+* **Gated roads selector:** *Current (WMNF)*, *Assume all gates open* (summer planning) or *Assume listed roads closed* (winter planning).
+
+### Running it
+
+**Actions → Update road status and trail GIS → Run workflow.** Keep "rebuild GIS" checked the first time. The trail layers take about 10–20 minutes. After that the job runs on schedule. Its commits also redeploy Pages.
+
+Data files: `data/road_status.json`, `data/road_overrides.json`, `data/gis/manifest.json`, `data/gis/tiles/*.json`. Feature order is stable, so a week with no changes produces no new commit.
+
 ## Deploy
 
 1. Create a repo, for example `summit-route-finder`, and push these files.
@@ -87,5 +119,3 @@ test/test_router.mjs       synthetic-mountain tests:  node test/test_router.mjs
 **This is a planning aid, not a navigation tool.** Abandoned trails and bushwhacks may be overgrown, on private land, or closed. Avoid off-trail travel in the alpine zone.
 
 Data compiled and map created by Aaron Perry ([aaronperry-dev.github.io](https://aaronperry-dev.github.io)). Trail data © OpenStreetMap contributors (ODbL).
-
-
