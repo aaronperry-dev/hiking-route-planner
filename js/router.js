@@ -1,6 +1,7 @@
 // Dijkstra routing over the trail graph plus (optionally) the implicit
 // off-trail grid, with selectable objectives and round-trip shapes.
 import { CLS, CLS_LABEL } from './graph.js';
+const NCLS = CLS_LABEL.length;
 import { haversine, bearing, compass } from './geo.js';
 
 const FT_PER_M = 3.28084;
@@ -8,7 +9,7 @@ const FT_PER_M = 3.28084;
 const BOOK_SPEED = 1609.344 / 1800;    // m/s (2 mph)
 const BOOK_CLIMB = 1800 / 304.8;       // s per metre of climb
 // Realistic pace factors on the flat part of book time, per class
-const PACE = [1, 1.15, 1.4, 1, 0.9, 2.0, 1.5];
+const PACE = [1, 1.15, 1.4, 1, 0.9, 2.0, 1.5, 1.25];
 
 export const OBJECTIVES = {
   distance: 'Shortest distance',
@@ -311,19 +312,34 @@ function corridorPenalty(router, leg, factor) {
   return { keys: leg.keys, cells, factor };
 }
 
+function gatesOnRoute(router, legs, start, end) {
+  const g = router.g, used = new Map();
+  for (const leg of legs)
+    for (const st of leg.steps) {
+      if (st.way < 0) continue;
+      const w = g.ways[st.way];
+      if (w.gate === null) continue;
+      const u = used.get(w.gate) || { gate: w.gate, closed: w.closed, walk: 0 };
+      if (w.closed) u.walk += st.d;
+      used.set(w.gate, u);
+    }
+  for (const s of [start, end]) if (s.gate != null && !used.has(s.gate)) used.set(s.gate, { gate: s.gate, closed: true, walk: 0 });
+  return [...used.values()];
+}
+
 function buildRoute(router, start, end, ascent, descent, cost) {
   const stats = summarize([ascent, descent]);
   let shared = 0;
   descent.steps.forEach((s) => { if (ascent.keys.has(s.key)) shared += s.d; });
   stats.overlap = shared / Math.max(1, stats.descent.dist);
   return {
-    start, end, ascent, descent, cost, stats,
+    start, end, ascent, descent, cost, stats, gates: gatesOnRoute(router, [ascent, descent], start, end),
     upCues: cueSheet(router, ascent), downCues: cueSheet(router, descent),
   };
 }
 
 export function legStats(leg) {
-  const s = { dist: 0, gain: 0, loss: 0, book: 0, byCls: new Array(7).fill(0) };
+  const s = { dist: 0, gain: 0, loss: 0, book: 0, byCls: new Array(NCLS).fill(0) };
   for (const st of leg.steps) {
     s.dist += st.d; s.gain += st.gain; s.loss += st.loss;
     s.byCls[st.cls] += st.d;
@@ -360,9 +376,14 @@ export function cueSheet(router, leg) {
     const label = st.cls === CLS.OFFTRAIL ? 'Bushwhack'
       : st.cls === CLS.SPUR ? 'Summit spur'
       : name || CLS_LABEL[st.cls];
-    const key = `${st.cls}|${label}`;
+    const key = `${st.cls}|${label}|${st.way >= 0 ? g.ways[st.way].closed : ''}`;
     if (!cur || cur.key !== key) {
-      cur = { key, label, cls: st.cls, d: 0, gain: 0, loss: 0, i0: i, i1: i + 1 };
+      const w = st.way >= 0 ? g.ways[st.way] : null;
+      cur = {
+        key, label, cls: st.cls, d: 0, gain: 0, loss: 0, i0: i, i1: i + 1,
+        official: w?.official || '', altName: w?.altName || '', ts: w?.ts || '',
+        gate: w && w.gate !== null ? w.gate : null, closed: !!w?.closed,
+      };
       cues.push(cur);
     }
     cur.d += st.d; cur.gain += st.gain; cur.loss += st.loss; cur.i1 = i + 1;

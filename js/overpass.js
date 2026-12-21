@@ -46,7 +46,7 @@ export function areaQuery(b) {
   way["waterway"="riverbank"](${bb});
   relation["natural"~"^(water|wetland)$"](${bb});
 );
-out body;
+out meta;
 >;
 out skel qt;`;
 }

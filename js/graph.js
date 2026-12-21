@@ -2,12 +2,13 @@
 // one undirected edge per way segment, with direction-dependent climb/descent.
 import { haversine, toRad } from './geo.js';
 
-export const CLS = { TRAIL: 0, HERD: 1, ABANDONED: 2, TRACK: 3, ROAD: 4, OFFTRAIL: 5, SPUR: 6 };
+export const CLS = { TRAIL: 0, HERD: 1, ABANDONED: 2, TRACK: 3, ROAD: 4, OFFTRAIL: 5, SPUR: 6, AGENCY: 7 };
+export const isFoot = (c) => c <= CLS.ABANDONED || c === CLS.AGENCY;
 export const CLS_LABEL = [
   'Maintained trail', 'Herd path / informal', 'Abandoned / disused trail',
-  'Woods road / track', 'Road', 'Bushwhack (off-trail)', 'Summit spur',
+  'Woods road / track', 'Road', 'Bushwhack (off-trail)', 'Summit spur', 'Agency-mapped trail (not in OSM)',
 ];
-export const CLS_COLOR = ['#1b7f3b', '#e08a00', '#c0392b', '#8d6e63', '#607d8b', '#8e44ad', '#34495e'];
+export const CLS_COLOR = ['#1b7f3b', '#e08a00', '#c0392b', '#8d6e63', '#607d8b', '#8e44ad', '#34495e', '#00838f'];
 
 const FOOT = new Set(['path', 'footway', 'bridleway', 'steps', 'pedestrian', 'cycleway']);
 const ROAD = new Set([
@@ -19,6 +20,7 @@ const FOOT_OK = new Set(['yes', 'designated', 'permissive', 'official']);
 const LIFECYCLE = ['abandoned:highway', 'disused:highway', 'was:highway', 'razed:highway', 'demolished:highway'];
 
 export function classifyWay(t = {}) {
+  if (t._agency_only) return CLS.AGENCY;
   if (DENY.has(t.foot)) return -1;
   if (DENY.has(t.access) && !FOOT_OK.has(t.foot)) return -1;
   if (['proposed', 'construction', 'platform', 'motorway', 'motorway_link'].includes(t.highway)) return -1;
@@ -35,7 +37,7 @@ export function classifyWay(t = {}) {
 }
 
 const wayName = (t) =>
-  t.name || t['abandoned:name'] || t['disused:name'] || t.old_name || t.official_name || t.ref || '';
+  t._name || t.name || t['abandoned:name'] || t['disused:name'] || t.old_name || t.official_name || t.ref || '';
 
 const isClosed = (r) =>
   r.length > 3 && r[0][0] === r[r.length - 1][0] && r[0][1] === r[r.length - 1][1];
@@ -107,8 +109,17 @@ export function buildGraph(osm, o) {
     if (cls < 0) continue;
     if (cls === CLS.HERD && !o.includeHerd) continue;
     if (cls === CLS.ABANDONED && !o.includeAbandoned) continue;
+    if (cls === CLS.AGENCY && o.includeAgency === false) continue;
     const wi = ways.length;
-    const way = { id: w.id, cls, name: wayName(t), hw: t.highway || '', tags: t, nodes: [] };
+    const gate = t._gate ?? null;
+    const gs = gate !== null ? o.roadStatus?.roads?.[gate] : null;
+    const mode = o.roadMode || 'current';
+    const closed = !!gs && (mode === 'winter' || (mode === 'current' && gs.status === 'closed'));
+    const way = {
+      id: w.id, cls, name: wayName(t), hw: t.highway || '', tags: t, nodes: [],
+      official: t._official || '', officialSrc: t._officialSrc || '', altName: t._altName || '',
+      ts: w.timestamp ? w.timestamp.slice(0, 10) : '', gate, closed,
+    };
     ways.push(way);
     let prev = -1;
     for (const id of w.nodes) {
@@ -222,10 +233,37 @@ export function buildGraph(osm, o) {
   }
 
   // ---- node masks
-  const foot = new Uint8Array(n), road = new Uint8Array(n), track = new Uint8Array(n);
+  // road / track masks hold only OPEN (drivable) ways; closed gated ways go to `gated`
+  const foot = new Uint8Array(n), road = new Uint8Array(n), track = new Uint8Array(n), gated = new Uint8Array(n);
   for (let e = 0; e < E; e++) {
-    const m = eC[e] <= CLS.ABANDONED ? foot : eC[e] === CLS.ROAD ? road : eC[e] === CLS.TRACK ? track : null;
+    const wi = eW[e], closed = wi >= 0 && ways[wi].closed;
+    const m = isFoot(eC[e]) ? foot : closed ? gated : eC[e] === CLS.ROAD ? road : eC[e] === CLS.TRACK ? track : null;
     if (m) { m[eU[e]] = 1; m[eV[e]] = 1; }
+  }
+
+  // ---- car reachability: flood over open roads/tracks from the edge of the area and major roads
+  const carReach = new Uint8Array(n);
+  {
+    const MAJOR = new Set(['trunk', 'primary', 'secondary', 'trunk_link', 'primary_link', 'secondary_link']);
+    const bb = o.bbox;
+    const nearEdge = (i) => !bb || Math.min(
+      (lat[i] - bb.s) * 111320, (bb.n - lat[i]) * 111320,
+      (lon[i] - bb.w) * 111320 * Math.cos(toRad(lat[i])), (bb.e - lon[i]) * 111320 * Math.cos(toRad(lat[i]))) < 400;
+    const queue = [];
+    for (let e = 0; e < E; e++) {
+      const wi = eW[e];
+      if (wi < 0 || ways[wi].closed || (eC[e] !== CLS.ROAD && eC[e] !== CLS.TRACK)) continue;
+      for (const v of [eU[e], eV[e]])
+        if (!carReach[v] && (MAJOR.has(ways[wi].hw) || nearEdge(v))) { carReach[v] = 1; queue.push(v); }
+    }
+    while (queue.length) {
+      const x = queue.pop();
+      for (let k = off[x]; k < off[x + 1]; k++) {
+        const e = adjE[k], y = adjN[k], wi = eW[e];
+        if (carReach[y] || wi < 0 || ways[wi].closed || (eC[e] !== CLS.ROAD && eC[e] !== CLS.TRACK)) continue;
+        carReach[y] = 1; queue.push(y);
+      }
+    }
   }
 
   const g = {
@@ -233,7 +271,7 @@ export function buildGraph(osm, o) {
     eU: Int32Array.from(eU), eV: Int32Array.from(eV), eD: Float32Array.from(eD),
     eGF, eGR, eC: Uint8Array.from(eC), eW: Int32Array.from(eW),
     off, adjE, adjN, ways, nodeWays, summit, spurs,
-    water, wetland, cliffs, foot, road, track,
+    water, wetland, cliffs, foot, road, track, gated, carReach,
     nearest: (la, lo, maxD, filter) => nearestAll(la, lo, maxD, filter)[0] || null,
   };
   g.trailheads = findTrailheads(g, ntags, coords, index, parking, o);
@@ -242,17 +280,21 @@ export function buildGraph(osm, o) {
 
 function namesAt(g, i, pred) {
   const s = new Set();
-  for (const w of g.nodeWays.get(i) || []) if (pred(g.ways[w].cls) && g.ways[w].name) s.add(g.ways[w].name);
+  for (const w of g.nodeWays.get(i) || []) if (pred(g.ways[w]) && g.ways[w].name) s.add(g.ways[w].name);
   return [...s];
 }
 
+// Start points must be reachable by car. Anything behind a closed gate is dropped;
+// the gate itself (closed road meets an open road) becomes a start, so routes include the road walk.
 function findTrailheads(g, ntags, coords, index, parking, o) {
   const out = new Map();
-  const add = (node, name, kind) => {
+  const add = (node, name, kind, extra = {}) => {
     if (node == null || node < 0 || node === g.summit) return;
-    if (!out.has(node)) out.set(node, { node, name, kind });
+    if (!out.has(node)) out.set(node, { node, name, kind, ...extra });
   };
-  const access = (i) => g.foot[i] || g.road[i] || g.track[i];
+  const access = (i) => g.foot[i] || g.road[i] || g.track[i] || g.gated[i];
+  const reachableNear = (i, d = 200) => g.carReach[i] || !!g.nearest(g.lat[i], g.lon[i], d, (j) => g.carReach[j]);
+  const footName = (i) => namesAt(g, i, (w) => isFoot(w.cls))[0] || 'Trail';
 
   for (const [id, t] of ntags) {
     if (t.highway !== 'trailhead') continue;
@@ -261,22 +303,34 @@ function findTrailheads(g, ntags, coords, index, parking, o) {
       const c = coords.get(id);
       i = g.nearest(c[0], c[1], 150, access)?.i;
     }
-    add(i, t.name || 'Trailhead', 'trailhead');
+    if (i != null && reachableNear(i)) add(i, t.name || 'Trailhead', 'trailhead');
   }
   for (const p of parking) {
     const hit = g.nearest(p.lat, p.lon, 200, access);
-    if (hit) add(hit.i, p.name || 'Parking area', 'parking');
+    if (hit && reachableNear(hit.i)) add(hit.i, p.name || 'Parking area', 'parking');
   }
   for (let i = 0; i < g.n; i++) {
-    if (!g.foot[i] || !(g.road[i] || g.track[i])) continue;
-    const trail = namesAt(g, i, (c) => c <= CLS.ABANDONED)[0] || 'Trail';
-    const isRoad = g.road[i];
-    const rd = namesAt(g, i, (c) => c === (isRoad ? CLS.ROAD : CLS.TRACK))[0] || (isRoad ? 'road' : 'woods road');
-    add(i, `${trail} @ ${rd}${isRoad ? '' : ' (check if drivable)'}`, 'junction');
+    if (!g.carReach[i]) continue;
+    if (g.foot[i]) {
+      const isRoad = g.road[i];
+      const rd = namesAt(g, i, (w) => !w.closed && w.cls === (isRoad ? CLS.ROAD : CLS.TRACK))[0] || (isRoad ? 'road' : 'woods road');
+      add(i, `${footName(i)} @ ${rd}${isRoad ? '' : ' (check if drivable)'}`, 'junction');
+    }
+    if (g.gated[i]) {
+      for (const wi of g.nodeWays.get(i) || []) {
+        const w = g.ways[wi];
+        if (!w.closed) continue;
+        const st = o.roadStatus?.roads?.[w.gate];
+        const when = st?.updated ? ` since ${st.updated}` : '';
+        add(i, `Gate: ${w.name || st?.name || 'gated road'} (closed${when})`, 'gate', { gate: w.gate });
+        break;
+      }
+    }
   }
   if (o.roadside)
     for (let i = 0; i < g.n; i++)
-      if (g.road[i]) add(i, `Roadside on ${namesAt(g, i, (c) => c === CLS.ROAD)[0] || 'road'} (verify legal parking)`, 'roadside');
+      if (g.road[i] && g.carReach[i])
+        add(i, `Roadside on ${namesAt(g, i, (w) => w.cls === CLS.ROAD && !w.closed)[0] || 'road'} (verify legal parking)`, 'roadside');
   return [...out.values()];
 }
 

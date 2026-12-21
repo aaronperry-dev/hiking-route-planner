@@ -1,7 +1,9 @@
 import { bboxAround, haversine } from './geo.js';
 import { TerrariumDEM } from './elevation.js';
 import { fetchArea, searchPeaksLive } from './overpass.js';
-import { buildGraph, findPeakNode, CLS, CLS_LABEL, CLS_COLOR } from './graph.js';
+import { buildGraph, findPeakNode, CLS, CLS_LABEL, CLS_COLOR, isFoot } from './graph.js';
+import { conflate, SRC_LABEL } from './conflate.js';
+import { loadAgencyFeatures, loadManifest, loadRoadStatus } from './agency.js';
 import { OffTrailGrid } from './bushwhack.js';
 import { Router, planRoutes } from './router.js';
 import { profileData, drawProfile, attachProfileHover } from './profile.js';
@@ -47,7 +49,8 @@ L.control.layers(base, {
 }, { collapsed: true }).addTo(map);
 const hoverMarker = L.circleMarker([0, 0], { radius: 6, color: '#000', weight: 2, fillColor: '#ffeb3b', fillOpacity: 1 });
 
-const DASH = { [CLS.HERD]: '8 5', [CLS.ABANDONED]: '3 6', [CLS.OFFTRAIL]: '1 7', [CLS.SPUR]: '2 4' };
+const DASH = { [CLS.HERD]: '8 5', [CLS.ABANDONED]: '3 6', [CLS.OFFTRAIL]: '1 7', [CLS.SPUR]: '2 4', [CLS.AGENCY]: '10 3 2 3' };
+const WMNF_URL = 'https://www.fs.usda.gov/r09/whitemountain/alerts/forest-roads-status';
 
 map.on('click', (e) => {
   const div = document.createElement('div');
@@ -138,7 +141,7 @@ function setPeak(p) {
 // ---------- sliders
 const sliderFmt = {
   radius: (v) => `${v} km`, mHerd: (v) => `×${(+v).toFixed(2)}`, mAband: (v) => `×${(+v).toFixed(1)}`,
-  mOff: (v) => `×${(+v).toFixed(2)}`, mRoad: (v) => `×${(+v).toFixed(1)}`, maxSlope: (v) => `${v}°`,
+  mOff: (v) => `×${(+v).toFixed(2)}`, mAgency: (v) => `×${(+v).toFixed(1)}`, mRoad: (v) => `×${(+v).toFixed(1)}`, maxSlope: (v) => `${v}°`,
   spacing: (v) => `${v} m`, reuse: (v) => `×${v}`,
 };
 for (const id of Object.keys(sliderFmt)) {
@@ -158,14 +161,15 @@ function readOptions() {
   return {
     objective: $('#objective').value, shape: $('#shape').value,
     includeHerd: $('#incHerd').checked, includeAbandoned: $('#incAband').checked, bushwhack: $('#incBush').checked,
+    includeAgency: $('#incAgency').checked, roadMode: $('#roadMode').value,
     radiusKm: v('radius'), spacing: v('spacing'), maxSlopeDeg: v('maxSlope'), reusePenalty: v('reuse'),
     topN: Math.max(1, Math.min(10, v('topN') || 5)),
-    mult: [1, v('mHerd'), v('mAband'), 1.05, v('mRoad'), v('mOff'), 1.5],
+    mult: [1, v('mHerd'), v('mAband'), 1.05, v('mRoad'), v('mOff'), 1.5, v('mAgency')],
   };
 }
 
 // ---------- legend
-$('#legend').innerHTML = [CLS.TRAIL, CLS.HERD, CLS.ABANDONED, CLS.TRACK, CLS.OFFTRAIL]
+$('#legend').innerHTML = [CLS.TRAIL, CLS.HERD, CLS.ABANDONED, CLS.AGENCY, CLS.TRACK, CLS.OFFTRAIL]
   .map((c) => `<span><span class="dot" style="background:${CLS_COLOR[c]}"></span>${CLS_LABEL[c]}</span>`).join('')
   + `<span><span class="dot" style="background:var(--up)"></span>Ascent</span><span><span class="dot" style="background:var(--down)"></span>Descent</span>`;
 
@@ -186,19 +190,28 @@ async function run() {
       state.osm = await fetchArea(b);
       state.osmKey = key;
     }
-    status('Loading terrain…');
-    await state.dem.load(b, (d, t) => status(`Loading terrain tiles ${d}/${t}…`));
+    status('Loading terrain, agency trail data and gate status…');
+    const [, agency, roadStatus] = await Promise.all([
+      state.dem.load(b, (d, t) => status(`Loading terrain tiles ${d}/${t}…`)),
+      loadAgencyFeatures(b),
+      loadRoadStatus(),
+    ]);
+    const osm = structuredClone(state.osm);   // conflation adds tags/ways; keep the download pristine
+    status('Merging agency trails and gate status…'); await tick();
+    state.report = conflate(osm, agency, roadStatus, b);
+    state.roadStatus = roadStatus;
     const elevAt = (la, lo) => state.dem.elevAt(la, lo);
 
     // snap to the mapped summit point if there is one nearby
-    const pk = findPeakNode(state.osm, peak.lat, peak.lon, peak.fromMap ? '' : peak.n, peak.fromMap ? 300 : 400);
+    const pk = findPeakNode(osm, peak.lat, peak.lon, peak.fromMap ? '' : peak.n, peak.fromMap ? 300 : 400);
     const peakPt = pk ? { lat: pk.lat, lon: pk.lon, osmId: pk.id } : { lat: peak.lat, lon: peak.lon };
     if (pk && peak.fromMap && pk.tags?.name) { peak.n = pk.tags.name; }
 
     status('Building trail graph…'); await tick();
-    const g = buildGraph(state.osm, {
+    const g = buildGraph(osm, {
       elevAt, peak: peakPt, includeHerd: o.includeHerd, includeAbandoned: o.includeAbandoned,
-      bushwhack: o.bushwhack, roadside: o.bushwhack,
+      includeAgency: o.includeAgency, bushwhack: o.bushwhack, roadside: o.bushwhack,
+      roadStatus, roadMode: o.roadMode, bbox: b,
     });
     state.graph = g;
     let grid = null;
@@ -221,7 +234,11 @@ async function run() {
     drawNetwork(g);
     renderResults();
     selectRoute(0);
-    status(`Found ${state.routes.length} option${state.routes.length === 1 ? '' : 's'} from ${g.trailheads.length} start points in ${((performance.now() - t0) / 1000).toFixed(1)} s.`);
+    const rp = state.report, closedHere = g.ways.filter((w) => w.closed).length;
+    status(`Found ${state.routes.length} option${state.routes.length === 1 ? '' : 's'} from ${g.trailheads.length} start points in ${((performance.now() - t0) / 1000).toFixed(1)} s. `
+      + `Agency data: ${rp.confirmed} OSM trails confirmed, ${rp.renamed.length} name differences, ${rp.added.length} missing segments added. `
+      + `${rp.statusInArea.length} WMNF-listed road${rp.statusInArea.length === 1 ? '' : 's'} in area${closedHere ? ' (closed sections routed as walk-in)' : ''}.`);
+    renderSources(agency.manifest, roadStatus, rp);
   } catch (e) {
     console.error(e);
     status(e.message || String(e), true);
@@ -234,14 +251,24 @@ function drawNetwork(g) {
   layers.network.clearLayers();
   layers.trailheads.clearLayers();
   for (const w of g.ways) {
-    if (w.cls > CLS.TRACK || w.nodes.length < 2) continue;
-    L.polyline(w.nodes.map((i) => [g.lat[i], g.lon[i]]), {
+    if (w.nodes.length < 2) continue;
+    const ll = w.nodes.map((i) => [g.lat[i], g.lon[i]]);
+    if (w.gate !== null) {
+      const st = state.roadStatus?.roads?.[w.gate];
+      L.polyline(ll, { renderer, color: w.closed ? '#c0392b' : '#2e7d32', weight: 4, opacity: 0.55, dashArray: w.closed ? '6 4' : null })
+        .bindTooltip(`${escapeHTML(w.name || st?.name || 'Road')} — ${w.closed ? 'CLOSED to vehicles' : 'open'}${st?.updated ? ` (WMNF ${st.updated})` : ''}`, { sticky: true })
+        .addTo(layers.network);
+      continue;
+    }
+    if (!isFoot(w.cls) && w.cls !== CLS.TRACK) continue;
+    const tip = `${escapeHTML(w.name || '(unnamed)')} — ${CLS_LABEL[w.cls]}${w.official ? `<br><small>${escapeHTML(w.official)}</small>` : ''}`;
+    L.polyline(ll, {
       renderer, color: CLS_COLOR[w.cls], weight: w.cls === CLS.TRAIL ? 2 : 1.8, opacity: 0.75, dashArray: DASH[w.cls],
-    }).bindTooltip(`${w.name || '(unnamed)'} — ${CLS_LABEL[w.cls]}`, { sticky: true }).addTo(layers.network);
+    }).bindTooltip(tip, { sticky: true }).addTo(layers.network);
   }
   for (const t of g.trailheads) {
     if (t.kind === 'roadside') continue;
-    L.circleMarker([g.lat[t.node], g.lon[t.node]], { renderer, radius: 4, color: '#fff', weight: 1, fillColor: '#37474f', fillOpacity: 0.9 })
+    L.circleMarker([g.lat[t.node], g.lon[t.node]], { renderer, radius: t.kind === 'gate' ? 6 : 4, color: '#fff', weight: 1, fillColor: t.kind === 'gate' ? '#c0392b' : '#37474f', fillOpacity: 0.9 })
       .bindTooltip(escapeHTML(t.name)).addTo(layers.trailheads);
   }
 }
@@ -266,6 +293,13 @@ function renderResults() {
     if (r.start.kind === 'roadside') notes.push('Roadside start — confirm legal parking and landowner access.');
     if (r.start.name.includes('check if drivable')) notes.push('Starts on a woods road that may be gated.');
     if (offPct > 0.05) notes.push(`${fmt.pct(offPct)} on abandoned trail or off-trail.`);
+    const gateNotes = (r.gates || []).map((u) => {
+      const st = state.roadStatus?.roads?.[u.gate];
+      if (!st) return '';
+      return u.closed
+        ? `<div class="rt-gate closed">⛔ ${escapeHTML(st.name)} closed to vehicles${st.updated ? ` (WMNF ${st.updated})` : ''}${u.walk > 30 ? ` · ${fmt.dist(u.walk)} road walk` : ''}</div>`
+        : `<div class="rt-gate open">✓ ${escapeHTML(st.name)} open${st.updated ? ` (WMNF ${st.updated})` : ''}</div>`;
+    }).join('');
     li.innerHTML = `
       <div class="rt-head"><span><span class="rt-rank">#${i + 1}</span> ${escapeHTML(r.start.name)}${r.end !== r.start ? ' → ' + escapeHTML(r.end.name) : ''}</span></div>
       <div class="rt-via">↑ ${escapeHTML(viaNames(r.upCues))}<br>↓ ${escapeHTML(viaNames(r.downCues))}</div>
@@ -274,6 +308,7 @@ function renderResults() {
         <span>book ${fmt.time(t.book)}</span><span>steepest ${fmt.pct(t.maxGrade)}</span>
       </div>
       <div class="rt-bar">${bar}</div>
+      ${gateNotes}
       ${notes.map((n) => `<div class="rt-note">${escapeHTML(n)}</div>`).join('')}`;
     li.onclick = () => selectRoute(i);
     ol.append(li);
@@ -312,12 +347,26 @@ function selectRoute(i) {
   state.profile = profileData(r);
   drawProfile($('#profile'), state.profile, fmt);
   $('#cues').innerHTML = cueTable('Ascent', 'up', r.upCues, r.stats.ascent) + cueTable('Descent', 'down', r.downCues, r.stats.descent);
+  $('#access').innerHTML = (r.gates || []).map((u) => {
+    const st = state.roadStatus?.roads?.[u.gate];
+    if (!st) return '';
+    const mode = $('#roadMode').value;
+    const basis = mode === 'current' ? `WMNF says <b>${st.status.toUpperCase()}</b>${st.updated ? ` (updated ${st.updated})` : ''}`
+      : mode === 'winter' ? 'Treated as closed (winter assumption)' : 'Treated as open (summer assumption)';
+    return `<div class="gate ${u.closed ? '' : 'open'}"><b>${escapeHTML(st.name)}</b>${st.fr?.length ? ` · FR ${escapeHTML(st.fr.join(', '))}` : ''}<br>
+      ${basis}${u.closed && u.walk > 30 ? ` — this route walks ${fmt.dist(u.walk)} of it` : ''}${st.notes ? `<br><small>${escapeHTML(st.notes)}</small>` : ''}<br>
+      <a href="${WMNF_URL}" target="_blank" rel="noopener">WMNF road status</a> · <a href="${escapeHTML(st.trailsnh || 'https://trailsnh.com/roads/')}" target="_blank" rel="noopener">Latest hiker reports on TrailsNH</a></div>`;
+  }).join('');
 }
 
 function cueTable(title, cls, cues, s) {
   const rows = cues.map((c) => `<tr>
     <td><span class="dot" style="background:${CLS_COLOR[c.cls]}"></span>${escapeHTML(c.label)}${c.cls === CLS.OFFTRAIL ? ` <small>(head ${c.bearing})</small>` : ''}
-      ${c.cls !== CLS.TRAIL && c.cls !== CLS.OFFTRAIL ? `<br><small>${CLS_LABEL[c.cls]}</small>` : ''}</td>
+      ${c.closed ? '<span class="badge" style="color:#c0392b">closed to cars</span>' : ''}
+      ${c.official ? `<span class="badge" title="${escapeHTML(c.official)}">${escapeHTML(c.official.split(':')[0])} ✓</span>` : ''}
+      ${c.cls !== CLS.TRAIL && c.cls !== CLS.OFFTRAIL ? `<br><small>${CLS_LABEL[c.cls]}</small>` : ''}
+      ${c.altName ? `<br><small>also mapped as “${escapeHTML(c.altName)}”</small>` : ''}
+      ${c.ts ? `<br><small>OSM edited ${c.ts}</small>` : ''}</td>
     <td class="num">${fmt.dist(c.d)}</td><td class="num">+${fmt.elev(c.gain)}<br>−${fmt.elev(c.loss)}</td></tr>`).join('');
   return `<h3 class="${cls}">${title} · ${fmt.dist(s.dist)} · +${fmt.elev(s.gain)} · book ${fmt.time(s.book)}</h3><table>${rows}</table>`;
 }
@@ -342,7 +391,7 @@ function writeHash() {
   const o = readOptions();
   const h = new URLSearchParams({
     peak: state.peak.n, lat: state.peak.lat.toFixed(5), lon: state.peak.lon.toFixed(5),
-    obj: o.objective, shape: o.shape, herd: +o.includeHerd, aband: +o.includeAbandoned, bush: +o.bushwhack,
+    obj: o.objective, shape: o.shape, herd: +o.includeHerd, aband: +o.includeAbandoned, bush: +o.bushwhack, roads: o.roadMode,
   });
   history.replaceState(null, '', '#' + h.toString());
 }
@@ -354,6 +403,37 @@ function writeHash() {
   if (h.has('herd')) $('#incHerd').checked = h.get('herd') === '1';
   if (h.has('aband')) $('#incAband').checked = h.get('aband') === '1';
   if (h.has('bush')) $('#incBush').checked = h.get('bush') === '1';
+  if (h.get('roads')) $('#roadMode').value = h.get('roads');
   const p = { n: h.get('peak') || 'Summit', lat: +h.get('lat'), lon: +h.get('lon'), e: null, s: '' };
   if (Number.isFinite(p.lat) && Number.isFinite(p.lon)) { setPeak(p); $('#peakSearch').value = p.n; }
 })();
+
+// ---------- data sources & freshness
+function renderSources(manifest, rs, report) {
+  const rows = [];
+  rows.push(`<tr><td>OpenStreetMap (Overpass)</td><td>live, downloaded ${new Date().toLocaleString()}</td></tr>`);
+  if (rs) rows.push(`<tr><td><a href="${rs.source.url}" target="_blank" rel="noopener">WMNF Forest Roads Status</a></td><td>page updated ${rs.source.page_updated || "?"}; last change pulled ${rs.generated}</td></tr>`);
+  else rows.push('<tr><td>WMNF Forest Roads Status</td><td>not built yet — run the “Update road status and trail GIS” workflow</td></tr>');
+  if (manifest?.sources)
+    for (const [code, m] of Object.entries(manifest.sources))
+      rows.push(`<tr><td><a href="${m.url}" target="_blank" rel="noopener">${escapeHTML(m.name)}</a>${m.stale ? ' <span class="badge">stale</span>' : ''}</td>
+        <td>${m.features.toLocaleString()} features${m.newest_edit ? `, newest edit ${m.newest_edit}` : ''}; fetched ${m.fetched}<br><small>${escapeHTML(m.license)}</small></td></tr>`);
+  else rows.push('<tr><td>Agency trail GIS</td><td>not built yet — run the workflow with “rebuild GIS” checked</td></tr>');
+  let extra = '';
+  if (report) {
+    const added = report.added.slice(0, 8).map((a) => `${escapeHTML(a.name)} (${SRC_LABEL[a.src]}, ${fmt.dist(a.m)})`).join('; ');
+    const ren = report.renamed.slice(0, 8).map((x) => `“${escapeHTML(x.osm)}” vs ${SRC_LABEL[x.src]} “${escapeHTML(x.agency)}”`).join('; ');
+    extra = `<p><b>This area:</b> ${report.confirmed} OSM trails matched agency data, ${report.named} unnamed OSM trails named from agency data.</p>`
+      + (report.renamed.length ? `<p><b>Name differences</b> (USFS names are used on National Forest trails): ${ren}${report.renamed.length > 8 ? '…' : ''}</p>` : '')
+      + (report.added.length ? `<p><b>Agency trails missing from OSM</b> (added as routable, shown teal): ${added}${report.added.length > 8 ? '…' : ''}</p>` : '');
+  }
+  $('#sourcesBody').innerHTML = `<table>${rows.join('')}</table>${extra}
+    <p><small>Gaia GPS and similar apps don't offer public data APIs. Their trail layers are built on these same public sources (OSM, USFS, USGS), which this planner pulls directly. GPX downloads import into Gaia, CalTopo and most other apps.</small></p>`;
+}
+Promise.all([loadManifest(), loadRoadStatus()]).then(([m, rs]) => {
+  renderSources(m, rs, null);
+  if (rs) {
+    const closed = rs.roads.filter((r) => r.status === 'closed').length;
+    $('#gateInfo').innerHTML = `WMNF: ${closed}/${rs.roads.length} listed roads closed · updated ${rs.source.page_updated || rs.generated.slice(0, 10)}`;
+  } else $('#gateInfo').textContent = 'Gate status not built yet';
+});
