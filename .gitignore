@@ -1,0 +1,5 @@
+osm_tiles/
+osm_tiles_new/
+osm_cache/
+_site/
+__pycache__/

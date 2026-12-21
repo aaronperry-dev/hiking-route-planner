@@ -49,6 +49,27 @@
 
       <div class="row">
         <div>
+          <label class="lbl" for="vehicle">Your vehicle</label>
+          <select id="vehicle">
+            <option value="car">Car (low clearance)</option>
+            <option value="awd" selected>AWD / SUV</option>
+            <option value="4x4">High-clearance 4×4</option>
+          </select>
+        </div>
+        <div>
+          <label class="lbl" for="parkMode">Where you'll park</label>
+          <select id="parkMode">
+            <option value="auto">Smart (lots; roadside if bushwhacking)</option>
+            <option value="lots">Lots &amp; trailheads only</option>
+            <option value="crossings">+ pull-offs, gates, trail crossings</option>
+            <option value="roadside">+ any legal road shoulder</option>
+          </select>
+        </div>
+      </div>
+      <div class="slider park-slider"><label for="parkW">Easier parking is worth</label><input id="parkW" type="range" min="0" max="3" step="0.25" value="1"><output></output></div>
+
+      <div class="row">
+        <div>
           <label class="lbl" for="roadMode">Gated roads</label>
           <select id="roadMode">
             <option value="current">Current status (WMNF)</option>
@@ -80,6 +101,7 @@
         <div class="slider"><label for="maxSlope">Max bushwhack slope</label><input id="maxSlope" type="range" min="15" max="50" step="1" value="35"><output></output></div>
         <div class="slider"><label for="spacing">Bushwhack grid</label><input id="spacing" type="range" min="30" max="120" step="10" value="60"><output></output></div>
         <div class="slider"><label for="reuse">Loop reuse penalty</label><input id="reuse" type="range" min="1.5" max="20" step="0.5" value="6"><output></output></div>
+        <label class="chk"><input id="liveOsm" type="checkbox"> Live OpenStreetMap query (slower; includes edits since last night's build)</label>
         <div class="row">
           <div><label class="lbl" for="topN">Options to show</label><input id="topN" type="number" min="1" max="10" value="5"></div>
           <div><label class="lbl" for="units">Units</label>
@@ -101,6 +123,7 @@
         <h2 id="detailTitle"></h2>
         <button id="gpx" class="ghost">Download GPX</button>
       </div>
+      <div id="parking"></div>
       <div id="access"></div>
       <canvas id="profile"></canvas>
       <div id="cues"></div>

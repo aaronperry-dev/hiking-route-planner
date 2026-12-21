@@ -80,15 +80,83 @@ The page now combines four kinds of data. All of them are public, and a GitHub A
 
 ### Running it
 
-**Actions → Update road status and trail GIS → Run workflow.** Keep "rebuild GIS" checked the first time. The trail layers take about 10–20 minutes. After that the job runs on schedule. Its commits also redeploy Pages.
+**Actions → Build data and deploy site → Run workflow.** The trail layers take about 10–20 minutes. After that the job runs on schedule. Its commits also redeploy Pages.
 
 Data files: `data/road_status.json`, `data/road_overrides.json`, `data/gis/manifest.json`, `data/gis/tiles/*.json`. Feature order is stable, so a week with no changes produces no new commit.
+
+
+
+## Speed: pre-built trail data (v4)
+
+Earlier versions sent one large live query to the public Overpass server on every search: every road and path in a 16×16 km box, tens of MB of JSON. That took 10–60+ seconds, and longer when the server was busy or a mirror failed.
+
+Now:
+
+1. **Daily pre-built tiles.** `scripts/build_osm_tiles.py` runs in Actions. It reads the Geofabrik OpenStreetMap extracts for NH and ME and keeps only what the router uses: trails, roads, abandoned and disused ways, parking, trailheads, peaks, water, wetlands and cliffs. It drops sidewalks and driveways. Roads are simplified to within 5 m and trails to within 1.5 m, with every junction kept. The result is 1/8° tiles (`data/osm/t/*.json`). A search loads the 4–9 tiles around the peak from your own site, gzip-served by GitHub Pages.
+2. **Prefetch.** Downloads (trail tiles, terrain, agency GIS, gate status) start the moment a peak is picked, so they're usually finished before you tap **Find routes**. The status line reports how long the map data took, whether it came from pre-built tiles or live, and how long routing took.
+3. **Live fallback.** Peaks outside NH/ME tile coverage, or the *Live OpenStreetMap* option under Advanced, still use Overpass. Use the live option to include edits made since last night's build.
+
+### Deployment (single workflow)
+
+`.github/workflows/site.yml` builds all the data and **publishes the site itself**. The OSM tiles are kept in the Actions cache and are never committed, so the repo stays small. Set **Settings → Pages → Source: GitHub Actions**.
+
+| When | What |
+|---|---|
+| every 6 h | WMNF gate status (committed only when it changes) |
+| first run each day | OSM tiles rebuilt from Geofabrik (about 10–15 min); other runs reuse the cached tiles |
+| weekly, or if missing | peak index, agency trail GIS |
+| every run, and every push to `main` | deploy to Pages |
+
+**Run workflow** with "Force rebuild" checked rebuilds everything.
+
+## Parking: where you actually leave the car (v3)
+
+Every start is a place a car can reach and park. Parking ease is weighed against the hike itself.
+
+**Start types**, best first: mapped **parking lot** (85) › **trailhead** (72) › **pull-off** (`parking=layby/street_side`, or ≤4 spaces) (66) › **at a closed gate** (60) › **roadside at a trail crossing** (52) › **end of drivable road** (45) › **roadside shoulder** (42, for bushwhacks).
+
+**Ease score adjustments** (0–100, shown as Easy / Good / Fair / Tough):
+
+| Factor | Effect |
+|---|---|
+| Fee / pass required | −8 |
+| Free | +2 |
+| Capacity under 5 spaces | −10 |
+| Capacity 20+ spaces | +5 |
+| Restricted access (customers, permit) | −20 |
+| Winter, lot not plowed (`winter_service=no`) | −25 |
+| Winter, lot plowed | +8 |
+| Shoulder on a busier road | −15 |
+| Unpaved drive to reach the spot | −8 per mile, up to −20 |
+
+Winter scoring applies with the winter gate setting, or with current status from Dec through Apr.
+
+**Your vehicle.** Car, AWD/SUV or high-clearance 4×4. This decides which roads count as drivable, using OSM `tracktype`, `smoothness`, `4wd_only` and `motor_vehicle`. Untagged woods roads are treated as AWD-only. Lots past a road your vehicle can't handle aren't offered. Instead the last drivable spot is, and it says "road continues but needs a 4×4 — park here".
+
+**Where you'll park.**
+* *Smart* (default): lots and trailheads, plus roadside shoulders when bushwhacking.
+* *Lots & trailheads only.*
+* *+ pull-offs, gates and trail crossings.*
+* *+ any legal road shoulder.*
+
+Shoulders are never used on trunk or primary roads, bridges, tunnels, or roads tagged no-parking. A crossing within 300 m of a lot folds into that lot.
+
+**"Easier parking is worth ___ mi."** A start scoring 0 costs as much as walking that many extra miles on a flat trail. A start scoring 100 costs nothing extra. Set it to 0 to ignore parking.
+
+**Each route shows:**
+* the parking type and ease score, with facts (fee, spaces, miles of dirt road, plowing, "verify shoulder parking is legal")
+* the walk from the car to the trail
+* a Google Maps **Driving directions** link
+
+**Parking on the map.** P markers are colored by ease. Tap one for details and **Route from this spot**.
+
+Each lot is a node in the graph, joined to the nearest drivable road and to a trail within 200 m, so the walk from the car is part of the route. A Dijkstra pass over drivable roads records both whether the car can get there and how many miles of unpaved road that takes.
 
 ## Deploy
 
 1. Create a repo, for example `summit-route-finder`, and push these files.
-2. **Settings → Pages:** deploy from branch `main`, folder `/` (root).
-3. **Actions → Build peak index → Run workflow** once to fill `data/peaks.json` (~5–10k peaks). After that it refreshes every Monday. Until it has run, search falls back to a live Overpass query.
+2. **Settings → Pages → Source: GitHub Actions.**
+3. **Actions → Build data and deploy site → Run workflow** with *Force rebuild* checked. The first run builds everything (about 20–30 min). After that it runs on its own schedule.
 
 ## Files
 
