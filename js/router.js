@@ -9,7 +9,7 @@ const FT_PER_M = 3.28084;
 const BOOK_SPEED = 1609.344 / 1800;    // m/s (2 mph)
 const BOOK_CLIMB = 1800 / 304.8;       // s per metre of climb
 // Realistic pace factors on the flat part of book time, per class
-const PACE = [1, 1.15, 1.4, 1, 0.9, 2.0, 1.5, 1.25];
+const PACE = [1, 1.15, 1.4, 1, 0.9, 2.0, 1.5, 1.25, 1];
 
 export const OBJECTIVES = {
   distance: 'Shortest distance',
@@ -220,9 +220,13 @@ export class Router {
 const tick = () => new Promise((r) => setTimeout(r, 0));
 
 /**
- * @param o { shape:'best'|'loop'|'traverse', topN, reusePenalty, minSep, fixedStart }
+ * @param o { shape:'best'|'loop'|'traverse', topN, reusePenalty, minSep, fixedStart,
+ *            parkWeightM: metres of walking you'd trade for perfect parking (0 = ignore parking ease) }
  */
 export async function planRoutes(router, S, starts, o, onStatus = () => {}) {
+  // Parking ease → cost: a start scoring 0 costs as much as walking parkWeightM extra on a flat trail
+  const unit = router.cost(1, 0, 0, CLS.TRAIL, 1);
+  const pen = (s) => ((100 - (s.score ?? 70)) / 100) * (o.parkWeightM ?? 1609) * unit;
   const g = router.g;
   onStatus('Routing every trailhead to the summit…'); await tick();
   const up = router.run(S, true);
@@ -242,7 +246,7 @@ export async function planRoutes(router, S, starts, o, onStatus = () => {}) {
     const B = starts.filter(ok).sort((a, b) => down.dist[a.node] - down.dist[b.node]).slice(0, 40);
     const pairs = [];
     for (const a of A) for (const b of B)
-      if (sep(a, b) >= 1500) pairs.push({ a, b, c: up.dist[a.node] + down.dist[b.node] });
+      if (sep(a, b) >= 1500) pairs.push({ a, b, c: up.dist[a.node] + down.dist[b.node] + pen(a) + pen(b) });
     pairs.sort((x, y) => x.c - y.c);
     for (const p of pairs) {
       if (results.length >= o.topN) break;
@@ -256,7 +260,7 @@ export async function planRoutes(router, S, starts, o, onStatus = () => {}) {
     if (!results.length) throw new Error('No pair of trailheads at least 1.5 km apart gives a real traverse here.');
   } else {
     const ranked = valid
-      .map((s) => ({ s, c: up.dist[s.node] + down.dist[s.node] }))
+      .map((s) => ({ s, c: up.dist[s.node] + down.dist[s.node] + pen(s) }))
       .sort((a, b) => a.c - b.c);
     const want = o.shape === 'loop' ? o.topN * 2 : o.topN;
     const chosen = [];
@@ -276,7 +280,7 @@ export async function planRoutes(router, S, starts, o, onStatus = () => {}) {
         const d2 = router.run(S, false, corridorPenalty(router, asc, o.reusePenalty));
         if (!Number.isFinite(d2.dist[s.node])) continue;
         const desc = router.describe(router.pathFromSource(d2, s.node));
-        results.push(buildRoute(router, s, s, asc, desc, up.dist[s.node] + d2.dist[s.node]));
+        results.push(buildRoute(router, s, s, asc, desc, up.dist[s.node] + d2.dist[s.node] + pen(s)));
       } else {
         results.push(buildRoute(router, s, s, asc, router.describe(router.pathFromSource(down, s.node)), c));
       }

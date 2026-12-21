@@ -1,14 +1,15 @@
 // Builds a walkable graph from Overpass JSON: one graph node per OSM node,
 // one undirected edge per way segment, with direction-dependent climb/descent.
 import { haversine, toRad } from './geo.js';
+import { driveLevel, pavedOf, vehicleNeed, findStarts } from './parking.js';
 
-export const CLS = { TRAIL: 0, HERD: 1, ABANDONED: 2, TRACK: 3, ROAD: 4, OFFTRAIL: 5, SPUR: 6, AGENCY: 7 };
+export const CLS = { TRAIL: 0, HERD: 1, ABANDONED: 2, TRACK: 3, ROAD: 4, OFFTRAIL: 5, SPUR: 6, AGENCY: 7, APPROACH: 8 };
 export const isFoot = (c) => c <= CLS.ABANDONED || c === CLS.AGENCY;
 export const CLS_LABEL = [
   'Maintained trail', 'Herd path / informal', 'Abandoned / disused trail',
-  'Woods road / track', 'Road', 'Bushwhack (off-trail)', 'Summit spur', 'Agency-mapped trail (not in OSM)',
+  'Woods road / track', 'Road', 'Bushwhack (off-trail)', 'Summit spur', 'Agency-mapped trail (not in OSM)', 'Walk from parking',
 ];
-export const CLS_COLOR = ['#1b7f3b', '#e08a00', '#c0392b', '#8d6e63', '#607d8b', '#8e44ad', '#34495e', '#00838f'];
+export const CLS_COLOR = ['#1b7f3b', '#e08a00', '#c0392b', '#8d6e63', '#607d8b', '#8e44ad', '#34495e', '#00838f', '#546e7a'];
 
 const FOOT = new Set(['path', 'footway', 'bridleway', 'steps', 'pedestrian', 'cycleway']);
 const ROAD = new Set([
@@ -102,7 +103,7 @@ export function buildGraph(osm, o) {
         parking.push({
           lat: r.reduce((s, p) => s + p[0], 0) / r.length,
           lon: r.reduce((s, p) => s + p[1], 0) / r.length,
-          name: t.name || '',
+          name: t.name || '', tags: t,
         });
     }
     const cls = classifyWay(t);
@@ -119,6 +120,7 @@ export function buildGraph(osm, o) {
       id: w.id, cls, name: wayName(t), hw: t.highway || '', tags: t, nodes: [],
       official: t._official || '', officialSrc: t._officialSrc || '', altName: t._altName || '',
       ts: w.timestamp ? w.timestamp.slice(0, 10) : '', gate, closed,
+      drive: driveLevel(t, cls), paved: pavedOf(t, cls),
     };
     ways.push(way);
     let prev = -1;
@@ -146,7 +148,15 @@ export function buildGraph(osm, o) {
       if (m.type === 'way') { const w = wayMap.get(m.ref); if (w) target.push(ringOf(w)); }
   }
   for (const [id, t] of ntags)
-    if (t.amenity === 'parking') { const c = coords.get(id); parking.push({ lat: c[0], lon: c[1], name: t.name || '' }); }
+    if (t.amenity === 'parking') { const c = coords.get(id); parking.push({ lat: c[0], lon: c[1], name: t.name || '', tags: t }); }
+  // trailhead nodes: merge into a lot within 80 m, else they become their own spot
+  for (const [id, t] of ntags) {
+    if (t.highway !== 'trailhead') continue;
+    const c = coords.get(id);
+    const lot = parking.find((p) => haversine(p.lat, p.lon, c[0], c[1]) < 80);
+    if (lot) { if (!lot.name && t.name) lot.name = t.name; lot.isTrailhead = true; }
+    else parking.push({ lat: c[0], lon: c[1], name: t.name || '', tags: t, trailheadOnly: true, osmId: id });
+  }
 
   // ---- spatial index over graph nodes
   const BIN = 0.004;
@@ -196,6 +206,30 @@ export function buildGraph(osm, o) {
       throw new Error('No mapped trail comes within 250 m of this summit. Turn on bushwhack routing to reach it off-trail.');
   }
 
+  // ---- parking spots become graph nodes joined to the nearest road (and trail) by a short walk
+  const lots = [];
+  {
+    const clsAt = (i, pred) => (nodeWays.get(i) || []).some((w) => pred(ways[w]));
+    const isDrive = (w) => w.cls === CLS.ROAD || w.cls === CLS.TRACK;
+    const isTrail = (w) => w.cls !== CLS.ROAD && w.cls !== CLS.TRACK;
+    for (const p of parking) {
+      const t = p.tags || {};
+      if (['private', 'no'].includes(t.access)) continue;
+      const kind = p.trailheadOnly ? 'trailhead'
+        : (['layby', 'street_side', 'lane', 'on_street'].includes(t.parking) || (parseInt(t.capacity, 10) > 0 && parseInt(t.capacity, 10) <= 4)) ? 'pullout'
+        : 'lot';
+      const near = nearestAll(p.lat, p.lon, 250);
+      const road = near.find(({ i }) => clsAt(i, isDrive));
+      if (!road) continue;           // a lot with no road nearby can't be driven to
+      const node = LAT.length;
+      LAT.push(p.lat); LON.push(p.lon);
+      eU.push(node); eV.push(road.i); eD.push(Math.max(5, road.d)); eC.push(CLS.APPROACH); eW.push(-1);
+      const trail = near.find(({ i, d }) => d <= 200 && i !== road.i && clsAt(i, isTrail));
+      if (trail) { eU.push(node); eV.push(trail.i); eD.push(Math.max(5, trail.d)); eC.push(CLS.APPROACH); eW.push(-1); }
+      lots.push({ node, kind: kind === 'lot' && p.isTrailhead ? 'lot' : kind, name: p.name, tags: t, road: road.i });
+    }
+  }
+
   // ---- elevations and direction-dependent climb per edge
   const n = LAT.length, E = eU.length;
   const lat = Float64Array.from(LAT), lon = Float64Array.from(LON);
@@ -241,29 +275,53 @@ export function buildGraph(osm, o) {
     if (m) { m[eU[e]] = 1; m[eV[e]] = 1; }
   }
 
-  // ---- car reachability: flood over open roads/tracks from the edge of the area and major roads
+  // ---- car reachability for the chosen vehicle: flood over open, passable roads from the
+  //      edge of the area and from major roads
+  const need = vehicleNeed(o.vehicle);
+  const drivable = (e) => {
+    const wi = eW[e];
+    return wi >= 0 && !ways[wi].closed && (eC[e] === CLS.ROAD || eC[e] === CLS.TRACK) && ways[wi].drive >= need;
+  };
   const carReach = new Uint8Array(n);
+  const roughBeyond = new Uint8Array(n);   // 1 + drive level of the road you can't continue on
+  const unpavedDrive = new Float64Array(n).fill(Infinity);
   {
     const MAJOR = new Set(['trunk', 'primary', 'secondary', 'trunk_link', 'primary_link', 'secondary_link']);
     const bb = o.bbox;
     const nearEdge = (i) => !bb || Math.min(
       (lat[i] - bb.s) * 111320, (bb.n - lat[i]) * 111320,
       (lon[i] - bb.w) * 111320 * Math.cos(toRad(lat[i])), (bb.e - lon[i]) * 111320 * Math.cos(toRad(lat[i]))) < 400;
-    const queue = [];
+    // Dijkstra where only unpaved driving costs anything → reach + "miles of dirt road" in one pass
+    const heap = [];
+    const push = (d, v) => { heap.push([d, v]); let i = heap.length - 1; while (i) { const p = (i - 1) >> 1; if (heap[p][0] <= heap[i][0]) break; [heap[p], heap[i]] = [heap[i], heap[p]]; i = p; } };
+    const pop = () => { const top = heap[0], last = heap.pop(); if (heap.length) { heap[0] = last; let i = 0; for (;;) { let c = 2 * i + 1; if (c >= heap.length) break; if (c + 1 < heap.length && heap[c + 1][0] < heap[c][0]) c++; if (heap[c][0] >= heap[i][0]) break; [heap[c], heap[i]] = [heap[i], heap[c]]; i = c; } } return top; };
     for (let e = 0; e < E; e++) {
-      const wi = eW[e];
-      if (wi < 0 || ways[wi].closed || (eC[e] !== CLS.ROAD && eC[e] !== CLS.TRACK)) continue;
+      if (!drivable(e)) continue;
+      const w = ways[eW[e]];
       for (const v of [eU[e], eV[e]])
-        if (!carReach[v] && (MAJOR.has(ways[wi].hw) || nearEdge(v))) { carReach[v] = 1; queue.push(v); }
+        if ((MAJOR.has(w.hw) || nearEdge(v)) && unpavedDrive[v] > 0) { unpavedDrive[v] = 0; push(0, v); }
     }
-    while (queue.length) {
-      const x = queue.pop();
+    while (heap.length) {
+      const [d, x] = pop();
+      if (d > unpavedDrive[x]) continue;
+      carReach[x] = 1;
       for (let k = off[x]; k < off[x + 1]; k++) {
-        const e = adjE[k], y = adjN[k], wi = eW[e];
-        if (carReach[y] || wi < 0 || ways[wi].closed || (eC[e] !== CLS.ROAD && eC[e] !== CLS.TRACK)) continue;
-        carReach[y] = 1; queue.push(y);
+        const e = adjE[k], y = adjN[k];
+        if (!drivable(e)) {
+          const wi = eW[e];
+          // skip private driveways (no-motor roads) — only rough tracks / restricted forest roads count
+          if (wi >= 0 && !ways[wi].closed && (eC[e] === CLS.TRACK || (eC[e] === CLS.ROAD && ways[wi].drive > 0)) && ways[wi].drive < need)
+            roughBeyond[x] = Math.max(roughBeyond[x], ways[wi].drive + 1);
+          continue;
+        }
+        const nd = d + (ways[eW[e]].paved === false ? eD[e] : 0);
+        if (nd < unpavedDrive[y]) { unpavedDrive[y] = nd; push(nd, y); }
       }
     }
+    // a rough spur is only a "road end" if you can't also drive on from that node
+    for (let i = 0; i < n; i++) if (roughBeyond[i] && !carReach[i]) roughBeyond[i] = 0;
+    // parking spots are reachable if the road node they hang off is
+    for (const l of lots) if (carReach[l.road]) { carReach[l.node] = 1; unpavedDrive[l.node] = unpavedDrive[l.road]; }
   }
 
   const g = {
@@ -271,67 +329,11 @@ export function buildGraph(osm, o) {
     eU: Int32Array.from(eU), eV: Int32Array.from(eV), eD: Float32Array.from(eD),
     eGF, eGR, eC: Uint8Array.from(eC), eW: Int32Array.from(eW),
     off, adjE, adjN, ways, nodeWays, summit, spurs,
-    water, wetland, cliffs, foot, road, track, gated, carReach,
+    water, wetland, cliffs, foot, road, track, gated, carReach, roughBeyond, unpavedDrive, lots,
     nearest: (la, lo, maxD, filter) => nearestAll(la, lo, maxD, filter)[0] || null,
   };
-  g.trailheads = findTrailheads(g, ntags, coords, index, parking, o);
+  g.trailheads = findStarts(g, o);
   return g;
-}
-
-function namesAt(g, i, pred) {
-  const s = new Set();
-  for (const w of g.nodeWays.get(i) || []) if (pred(g.ways[w]) && g.ways[w].name) s.add(g.ways[w].name);
-  return [...s];
-}
-
-// Start points must be reachable by car. Anything behind a closed gate is dropped;
-// the gate itself (closed road meets an open road) becomes a start, so routes include the road walk.
-function findTrailheads(g, ntags, coords, index, parking, o) {
-  const out = new Map();
-  const add = (node, name, kind, extra = {}) => {
-    if (node == null || node < 0 || node === g.summit) return;
-    if (!out.has(node)) out.set(node, { node, name, kind, ...extra });
-  };
-  const access = (i) => g.foot[i] || g.road[i] || g.track[i] || g.gated[i];
-  const reachableNear = (i, d = 200) => g.carReach[i] || !!g.nearest(g.lat[i], g.lon[i], d, (j) => g.carReach[j]);
-  const footName = (i) => namesAt(g, i, (w) => isFoot(w.cls))[0] || 'Trail';
-
-  for (const [id, t] of ntags) {
-    if (t.highway !== 'trailhead') continue;
-    let i = index.get(id);
-    if (i === undefined || !access(i)) {
-      const c = coords.get(id);
-      i = g.nearest(c[0], c[1], 150, access)?.i;
-    }
-    if (i != null && reachableNear(i)) add(i, t.name || 'Trailhead', 'trailhead');
-  }
-  for (const p of parking) {
-    const hit = g.nearest(p.lat, p.lon, 200, access);
-    if (hit && reachableNear(hit.i)) add(hit.i, p.name || 'Parking area', 'parking');
-  }
-  for (let i = 0; i < g.n; i++) {
-    if (!g.carReach[i]) continue;
-    if (g.foot[i]) {
-      const isRoad = g.road[i];
-      const rd = namesAt(g, i, (w) => !w.closed && w.cls === (isRoad ? CLS.ROAD : CLS.TRACK))[0] || (isRoad ? 'road' : 'woods road');
-      add(i, `${footName(i)} @ ${rd}${isRoad ? '' : ' (check if drivable)'}`, 'junction');
-    }
-    if (g.gated[i]) {
-      for (const wi of g.nodeWays.get(i) || []) {
-        const w = g.ways[wi];
-        if (!w.closed) continue;
-        const st = o.roadStatus?.roads?.[w.gate];
-        const when = st?.updated ? ` since ${st.updated}` : '';
-        add(i, `Gate: ${w.name || st?.name || 'gated road'} (closed${when})`, 'gate', { gate: w.gate });
-        break;
-      }
-    }
-  }
-  if (o.roadside)
-    for (let i = 0; i < g.n; i++)
-      if (g.road[i] && g.carReach[i])
-        add(i, `Roadside on ${namesAt(g, i, (w) => w.cls === CLS.ROAD && !w.closed)[0] || 'road'} (verify legal parking)`, 'roadside');
-  return [...out.values()];
 }
 
 export { isClosed };

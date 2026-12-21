@@ -4,10 +4,14 @@ import { fetchArea, searchPeaksLive } from './overpass.js';
 import { buildGraph, findPeakNode, CLS, CLS_LABEL, CLS_COLOR, isFoot } from './graph.js';
 import { conflate, SRC_LABEL } from './conflate.js';
 import { loadAgencyFeatures, loadManifest, loadRoadStatus } from './agency.js';
+import { loadOsmTiles, loadOsmManifest } from './osmtiles.js';
 import { OffTrailGrid } from './bushwhack.js';
 import { Router, planRoutes } from './router.js';
 import { profileData, drawProfile, attachProfileHover } from './profile.js';
 import { toGPX, download } from './gpx.js';
+import { KIND_LABEL, easeLabel } from './parking.js';
+const EASE_COLOR = { Easy: '#2e7d32', Good: '#689f38', Fair: '#f9a825', Tough: '#e65100' };
+const dirLink = (lat, lon) => `https://www.google.com/maps/dir/?api=1&destination=${lat.toFixed(5)},${lon.toFixed(5)}`;
 
 const $ = (s) => document.querySelector(s);
 const state = {
@@ -136,6 +140,7 @@ function setPeak(p) {
   drawMarks();
   map.setView([p.lat, p.lon], 13);
   writeHash();
+  try { prefetch(p); } catch (e) { console.warn('prefetch', e); }
 }
 
 // ---------- sliders
@@ -143,6 +148,7 @@ const sliderFmt = {
   radius: (v) => `${v} km`, mHerd: (v) => `×${(+v).toFixed(2)}`, mAband: (v) => `×${(+v).toFixed(1)}`,
   mOff: (v) => `×${(+v).toFixed(2)}`, mAgency: (v) => `×${(+v).toFixed(1)}`, mRoad: (v) => `×${(+v).toFixed(1)}`, maxSlope: (v) => `${v}°`,
   spacing: (v) => `${v} m`, reuse: (v) => `×${v}`,
+  parkW: (v) => (+v === 0 ? 'ignore' : `${+v} mi`),
 };
 for (const id of Object.keys(sliderFmt)) {
   const el = document.getElementById(id);
@@ -162,9 +168,11 @@ function readOptions() {
     objective: $('#objective').value, shape: $('#shape').value,
     includeHerd: $('#incHerd').checked, includeAbandoned: $('#incAband').checked, bushwhack: $('#incBush').checked,
     includeAgency: $('#incAgency').checked, roadMode: $('#roadMode').value,
+    liveOsm: $('#liveOsm').checked,
+    vehicle: $('#vehicle').value, parkingMode: $('#parkMode').value, parkWeightM: v('parkW') * 1609.344,
     radiusKm: v('radius'), spacing: v('spacing'), maxSlopeDeg: v('maxSlope'), reusePenalty: v('reuse'),
     topN: Math.max(1, Math.min(10, v('topN') || 5)),
-    mult: [1, v('mHerd'), v('mAband'), 1.05, v('mRoad'), v('mOff'), 1.5, v('mAgency')],
+    mult: [1, v('mHerd'), v('mAband'), 1.05, v('mRoad'), v('mOff'), 1.5, v('mAgency'), 1],
   };
 }
 
@@ -184,19 +192,13 @@ async function run() {
   try {
     const peak = state.peak;
     const b = bboxAround(peak.lat, peak.lon, o.radiusKm * 1000);
-    const key = `${peak.lat.toFixed(5)},${peak.lon.toFixed(5)},${o.radiusKm}`;
-    if (state.osmKey !== key) {
-      status('Downloading trails from OpenStreetMap (can take ~10–40 s)…');
-      state.osm = await fetchArea(b);
-      state.osmKey = key;
-    }
-    status('Loading terrain, agency trail data and gate status…');
-    const [, agency, roadStatus] = await Promise.all([
-      state.dem.load(b, (d, t) => status(`Loading terrain tiles ${d}/${t}…`)),
-      loadAgencyFeatures(b),
-      loadRoadStatus(),
-    ]);
-    const osm = structuredClone(state.osm);   // conflation adds tags/ways; keep the download pristine
+    const pf = prefetch(peak, o);           // usually already running since the peak was picked
+    pf.showProgress = true;
+    progress(pf);
+    const [osmData, , agency, roadStatus] = await Promise.all([pf.osm, pf.dem, pf.agency, pf.status]);
+    pf.showProgress = false;
+    state.osmSource = osmData.source;
+    const osm = structuredClone(osmData.osm);   // conflation adds tags/ways; keep the download pristine
     status('Merging agency trails and gate status…'); await tick();
     state.report = conflate(osm, agency, roadStatus, b);
     state.roadStatus = roadStatus;
@@ -210,8 +212,10 @@ async function run() {
     status('Building trail graph…'); await tick();
     const g = buildGraph(osm, {
       elevAt, peak: peakPt, includeHerd: o.includeHerd, includeAbandoned: o.includeAbandoned,
-      includeAgency: o.includeAgency, bushwhack: o.bushwhack, roadside: o.bushwhack,
+      includeAgency: o.includeAgency, bushwhack: o.bushwhack,
       roadStatus, roadMode: o.roadMode, bbox: b,
+      vehicle: o.vehicle, parkingMode: o.parkingMode, fmtDist: fmt.dist,
+      winter: o.roadMode === 'winter' || (o.roadMode === 'current' && [11, 0, 1, 2, 3].includes(new Date().getMonth())),
     });
     state.graph = g;
     let grid = null;
@@ -220,22 +224,26 @@ async function run() {
 
     let fixedStart = null;
     if (state.start) {
-      const hit = g.nearest(state.start.lat, state.start.lon, grid ? 150 : 1000);
+      // a parking spot picked on the map keeps its parking details
+      const spot = g.trailheads.find((t) => haversine(t.lat, t.lon, state.start.lat, state.start.lon) < 25);
+      const hit = spot ? { i: spot.node } : g.nearest(state.start.lat, state.start.lon, grid ? 150 : 1000);
       let node = hit?.i;
       if (node == null && grid) { const c = grid.cellOf(state.start.lat, state.start.lon); if (c >= 0) node = g.n + c; }
       if (node == null) throw new Error('Custom start is not near any trail or road. Move it, or turn on bushwhack routing.');
-      fixedStart = { node, name: 'Your start point', kind: 'custom' };
+      fixedStart = spot || { node, name: 'Your start point', kind: 'custom', score: 100, facts: ['you chose this spot'], tags: {},
+        lat: state.start.lat, lon: state.start.lon };
     }
     const t0 = performance.now();
     state.routes = await planRoutes(router, g.summit, g.trailheads, {
-      shape: o.shape, topN: o.topN, reusePenalty: o.reusePenalty, minSep: 400, fixedStart,
+      shape: o.shape, topN: o.topN, reusePenalty: o.reusePenalty, minSep: 400, fixedStart, parkWeightM: o.parkWeightM,
     }, status);
+    state.timing = { data: pf.ready ? pf.ready - pf.t0 : null, route: performance.now() - t0 };
     state.router = router;
     drawNetwork(g);
     renderResults();
     selectRoute(0);
     const rp = state.report, closedHere = g.ways.filter((w) => w.closed).length;
-    status(`Found ${state.routes.length} option${state.routes.length === 1 ? '' : 's'} from ${g.trailheads.length} start points in ${((performance.now() - t0) / 1000).toFixed(1)} s. `
+    status(`Found ${state.routes.length} option${state.routes.length === 1 ? '' : 's'} from ${g.trailheads.length} start points (map data ${state.timing.data != null ? (state.timing.data / 1000).toFixed(1) + ' s' : '—'}${state.osmSource?.kind === 'tiles' ? ', pre-built' : ', live'}; routing ${(state.timing.route / 1000).toFixed(1)} s). `
       + `Agency data: ${rp.confirmed} OSM trails confirmed, ${rp.renamed.length} name differences, ${rp.added.length} missing segments added. `
       + `${rp.statusInArea.length} WMNF-listed road${rp.statusInArea.length === 1 ? '' : 's'} in area${closedHere ? ' (closed sections routed as walk-in)' : ''}.`);
     renderSources(agency.manifest, roadStatus, rp);
@@ -267,15 +275,31 @@ function drawNetwork(g) {
     }).bindTooltip(tip, { sticky: true }).addTo(layers.network);
   }
   for (const t of g.trailheads) {
-    if (t.kind === 'roadside') continue;
-    L.circleMarker([g.lat[t.node], g.lon[t.node]], { renderer, radius: t.kind === 'gate' ? 6 : 4, color: '#fff', weight: 1, fillColor: t.kind === 'gate' ? '#c0392b' : '#37474f', fillOpacity: 0.9 })
-      .bindTooltip(escapeHTML(t.name)).addTo(layers.trailheads);
+    if (t.kind === 'roadside') continue;   // too many to draw; they appear when a route uses one
+    layers.trailheads.addLayer(parkingMarker(t));
   }
+}
+
+function parkingMarker(t) {
+  const lbl = easeLabel(t.score);
+  const icon = L.divIcon({
+    className: '', iconSize: [20, 20], iconAnchor: [10, 10],
+    html: `<div class="p-icon" style="background:${t.kind === 'gate' ? '#c0392b' : EASE_COLOR[lbl]}">${t.kind === 'gate' ? '⛔' : 'P'}</div>`,
+  });
+  const div = document.createElement('div');
+  div.className = 'park-pop';
+  div.innerHTML = `<b>${escapeHTML(t.name)}</b><br>${KIND_LABEL[t.kind]} · <span class="ease ${lbl}">${lbl} ${t.score}</span>
+    ${t.facts?.length ? `<br><small>${t.facts.map(escapeHTML).join(' · ')}</small>` : ''}
+    <br><a href="${dirLink(t.lat, t.lon)}" target="_blank" rel="noopener">Driving directions</a>`;
+  const btn = Object.assign(document.createElement('button'), { textContent: 'Route from this spot' });
+  btn.onclick = () => { state.start = { lat: t.lat, lon: t.lon }; drawMarks(); map.closePopup(); run(); };
+  div.append(document.createElement('br'), btn);
+  return L.marker([t.lat, t.lon], { icon, title: t.name }).bindPopup(div);
 }
 
 const viaNames = (cues) => {
   const by = new Map();
-  for (const c of cues) if (c.cls !== CLS.ROAD && c.cls !== CLS.SPUR) by.set(c.label, (by.get(c.label) || 0) + c.d);
+  for (const c of cues) if (c.cls !== CLS.ROAD && c.cls !== CLS.SPUR && c.cls !== CLS.APPROACH) by.set(c.label, (by.get(c.label) || 0) + c.d);
   return [...by.entries()].sort((a, b) => b[1] - a[1]).slice(0, 2).map((x) => x[0]).join(', ') || 'road';
 };
 
@@ -290,8 +314,6 @@ function renderResults() {
     const offPct = (t.byCls[CLS.OFFTRAIL] + t.byCls[CLS.ABANDONED]) / t.dist;
     const notes = [];
     if (r.noLoop) notes.push('No separate descent found — same way down.');
-    if (r.start.kind === 'roadside') notes.push('Roadside start — confirm legal parking and landowner access.');
-    if (r.start.name.includes('check if drivable')) notes.push('Starts on a woods road that may be gated.');
     if (offPct > 0.05) notes.push(`${fmt.pct(offPct)} on abandoned trail or off-trail.`);
     const gateNotes = (r.gates || []).map((u) => {
       const st = state.roadStatus?.roads?.[u.gate];
@@ -308,6 +330,7 @@ function renderResults() {
         <span>book ${fmt.time(t.book)}</span><span>steepest ${fmt.pct(t.maxGrade)}</span>
       </div>
       <div class="rt-bar">${bar}</div>
+      ${parkLine(r.start, r.end !== r.start ? 'Start' : '')}${r.end !== r.start ? parkLine(r.end, 'Finish') : ''}
       ${gateNotes}
       ${notes.map((n) => `<div class="rt-note">${escapeHTML(n)}</div>`).join('')}`;
     li.onclick = () => selectRoute(i);
@@ -336,7 +359,8 @@ function selectRoute(i) {
   drawLeg(r.descent, css.getPropertyValue('--down').trim());
   drawLeg(r.ascent, css.getPropertyValue('--up').trim());
   const s = r.ascent.pts[0], e = r.descent.pts[r.descent.pts.length - 1];
-  L.circleMarker([s[0], s[1]], { radius: 8, color: '#fff', weight: 2, fillColor: '#2e7d32', fillOpacity: 1 }).bindTooltip(escapeHTML(r.start.name)).addTo(layers.route);
+  if (r.start.score != null) layers.route.addLayer(parkingMarker(r.start));
+  else L.circleMarker([s[0], s[1]], { radius: 8, color: '#fff', weight: 2, fillColor: '#2e7d32', fillOpacity: 1 }).bindTooltip(escapeHTML(r.start.name)).addTo(layers.route);
   if (r.end !== r.start)
     L.circleMarker([e[0], e[1]], { radius: 8, color: '#fff', weight: 2, fillColor: '#b71c1c', fillOpacity: 1 }).bindTooltip(escapeHTML(r.end.name)).addTo(layers.route);
   map.fitBounds(L.latLngBounds([...r.ascent.pts, ...r.descent.pts].map((p) => [p[0], p[1]])), { padding: [30, 30] });
@@ -347,6 +371,7 @@ function selectRoute(i) {
   state.profile = profileData(r);
   drawProfile($('#profile'), state.profile, fmt);
   $('#cues').innerHTML = cueTable('Ascent', 'up', r.upCues, r.stats.ascent) + cueTable('Descent', 'down', r.downCues, r.stats.descent);
+  renderParking(r);
   $('#access').innerHTML = (r.gates || []).map((u) => {
     const st = state.roadStatus?.roads?.[u.gate];
     if (!st) return '';
@@ -392,6 +417,7 @@ function writeHash() {
   const h = new URLSearchParams({
     peak: state.peak.n, lat: state.peak.lat.toFixed(5), lon: state.peak.lon.toFixed(5),
     obj: o.objective, shape: o.shape, herd: +o.includeHerd, aband: +o.includeAbandoned, bush: +o.bushwhack, roads: o.roadMode,
+    veh: o.vehicle, park: o.parkingMode, pw: $('#parkW').value,
   });
   history.replaceState(null, '', '#' + h.toString());
 }
@@ -404,6 +430,9 @@ function writeHash() {
   if (h.has('aband')) $('#incAband').checked = h.get('aband') === '1';
   if (h.has('bush')) $('#incBush').checked = h.get('bush') === '1';
   if (h.get('roads')) $('#roadMode').value = h.get('roads');
+  if (h.get('veh')) $('#vehicle').value = h.get('veh');
+  if (h.get('park')) $('#parkMode').value = h.get('park');
+  if (h.get('pw')) { $('#parkW').value = h.get('pw'); $('#parkW').dispatchEvent(new Event('input')); }
   const p = { n: h.get('peak') || 'Summit', lat: +h.get('lat'), lon: +h.get('lon'), e: null, s: '' };
   if (Number.isFinite(p.lat) && Number.isFinite(p.lon)) { setPeak(p); $('#peakSearch').value = p.n; }
 })();
@@ -411,14 +440,18 @@ function writeHash() {
 // ---------- data sources & freshness
 function renderSources(manifest, rs, report) {
   const rows = [];
-  rows.push(`<tr><td>OpenStreetMap (Overpass)</td><td>live, downloaded ${new Date().toLocaleString()}</td></tr>`);
+  const src = state.osmSource;
+  if (src?.kind === 'tiles')
+    rows.push(`<tr><td>OpenStreetMap (pre-built tiles)</td><td>data as of ${src.manifest.osm_timestamp?.slice(0, 16).replace('T', ' ') || src.manifest.built}; ${src.tiles} tiles loaded</td></tr>`);
+  else if (src?.kind === 'live') rows.push(`<tr><td>OpenStreetMap (live Overpass)</td><td>downloaded ${src.at.toLocaleString()}</td></tr>`);
+  else rows.push('<tr><td>OpenStreetMap</td><td>pre-built daily tiles; live Overpass fallback</td></tr>');
   if (rs) rows.push(`<tr><td><a href="${rs.source.url}" target="_blank" rel="noopener">WMNF Forest Roads Status</a></td><td>page updated ${rs.source.page_updated || "?"}; last change pulled ${rs.generated}</td></tr>`);
-  else rows.push('<tr><td>WMNF Forest Roads Status</td><td>not built yet — run the “Update road status and trail GIS” workflow</td></tr>');
+  else rows.push('<tr><td>WMNF Forest Roads Status</td><td>not built yet — run the “Build data and deploy site” workflow</td></tr>');
   if (manifest?.sources)
     for (const [code, m] of Object.entries(manifest.sources))
       rows.push(`<tr><td><a href="${m.url}" target="_blank" rel="noopener">${escapeHTML(m.name)}</a>${m.stale ? ' <span class="badge">stale</span>' : ''}</td>
         <td>${m.features.toLocaleString()} features${m.newest_edit ? `, newest edit ${m.newest_edit}` : ''}; fetched ${m.fetched}<br><small>${escapeHTML(m.license)}</small></td></tr>`);
-  else rows.push('<tr><td>Agency trail GIS</td><td>not built yet — run the workflow with “rebuild GIS” checked</td></tr>');
+  else rows.push('<tr><td>Agency trail GIS</td><td>not built yet — run “Build data and deploy site” with Force rebuild</td></tr>');
   let extra = '';
   if (report) {
     const added = report.added.slice(0, 8).map((a) => `${escapeHTML(a.name)} (${SRC_LABEL[a.src]}, ${fmt.dist(a.m)})`).join('; ');
@@ -437,3 +470,66 @@ Promise.all([loadManifest(), loadRoadStatus()]).then(([m, rs]) => {
     $('#gateInfo').innerHTML = `WMNF: ${closed}/${rs.roads.length} listed roads closed · updated ${rs.source.page_updated || rs.generated.slice(0, 10)}`;
   } else $('#gateInfo').textContent = 'Gate status not built yet';
 });
+
+function parkLine(t, prefix) {
+  if (t.score == null) return '';
+  const lbl = easeLabel(t.score);
+  return `<div class="rt-park">🅿 ${prefix ? prefix + ': ' : ''}${KIND_LABEL[t.kind]} <span class="ease ${lbl}">${lbl}</span>`
+    + `${t.facts?.length ? ` <small>· ${t.facts.slice(0, 2).map(escapeHTML).join(' · ')}</small>` : ''}</div>`;
+}
+
+function walkFromCar(leg) {
+  // distance before the route first reaches a trail (lot approach + road walk)
+  let d = 0;
+  for (const st of leg.steps) { if (isFoot(st.cls) || st.cls === CLS.OFFTRAIL) break; d += st.d; }
+  return d;
+}
+
+function renderParking(r) {
+  const spots = r.end !== r.start ? [['Park (start)', r.start, r.ascent], ['Park (finish / car spot)', r.end, null]] : [['Park', r.start, r.ascent]];
+  $('#parking').innerHTML = spots.map(([title, t, leg]) => {
+    if (t.score == null) return '';
+    const lbl = easeLabel(t.score), w = leg ? walkFromCar(leg) : 0;
+    return `<div class="spot"><b>${title}:</b> ${escapeHTML(t.name)}<br>${KIND_LABEL[t.kind]} · <span class="ease ${lbl}">${lbl} ${t.score}/100</span>
+      ${t.facts?.length ? `<br><small>${t.facts.map(escapeHTML).join(' · ')}</small>` : ''}
+      ${w > 40 ? `<br><small>Walk from car to trail: ${fmt.dist(w)}</small>` : ''}
+      <br><a href="${dirLink(t.lat, t.lon)}" target="_blank" rel="noopener">Driving directions to this spot</a></div>`;
+  }).join('');
+}
+
+// ---------- data prefetch: starts the moment a peak is chosen, so "Find routes" rarely waits
+function prefetch(peak, o = readOptions()) {
+  const b = bboxAround(peak.lat, peak.lon, o.radiusKm * 1000);
+  const key = `${peak.lat.toFixed(5)},${peak.lon.toFixed(5)},${o.radiusKm},${o.liveOsm ? 'live' : 'tiles'}`;
+  if (state.pf?.key === key && !state.pf.failed) return state.pf;
+  const pf = { key, t0: performance.now(), prog: { osm: [0, 0], dem: [0, 0] }, showProgress: false };
+  const tick = () => pf.showProgress && progress(pf);
+  pf.osm = (async () => {
+    if (!o.liveOsm) {
+      const t = await loadOsmTiles(b, (d, n) => { pf.prog.osm = [d, n]; tick(); }).catch(() => null);
+      if (t) return { osm: { elements: t.elements }, source: { kind: 'tiles', manifest: t.manifest, tiles: t.tiles } };
+    }
+    pf.prog.osm = [0, -1];   // live query
+    tick();
+    const live = await fetchArea(b);
+    return { osm: live, source: { kind: 'live', at: new Date() } };
+  })();
+  pf.dem = state.dem.load(b, (d, n) => { pf.prog.dem = [d, n]; tick(); });
+  pf.agency = loadAgencyFeatures(b);
+  pf.status = loadRoadStatus();
+  Promise.all([pf.osm, pf.dem, pf.agency, pf.status])
+    .then(() => { pf.ready = performance.now(); })
+    .catch(() => { pf.failed = true; if (state.pf === pf) state.pf = null; });
+  state.pf = pf;
+  return pf;
+}
+
+function progress(pf) {
+  const [od, on] = pf.prog.osm, [dd, dn] = pf.prog.dem;
+  const trails = on === -1 ? 'trails: live OpenStreetMap query (slow)…' : on ? `trails ${od}/${on}` : 'trails…';
+  const terrain = dn ? `terrain ${dd}/${dn}` : 'terrain…';
+  status(`Loading map data — ${trails} · ${terrain}`);
+}
+
+// start downloading as soon as the peak (or search radius / data source) changes
+for (const id of ['radius', 'liveOsm']) document.getElementById(id)?.addEventListener('change', () => { if (state.peak) prefetch(state.peak); });
