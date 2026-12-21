@@ -86,6 +86,32 @@ Data files: `data/road_status.json`, `data/road_overrides.json`, `data/gis/manif
 
 
 
+
+## Vegetation-aware bushwhacking (v5)
+
+Off-trail routing now accounts for how hard the woods are to push through, as well as terrain.
+
+**Data:** LANDFIRE 2024, a joint USGS/USFS product (public domain, 30 m, mapped from Landsat imagery and field plots). `scripts/build_vegetation.py` combines three layers:
+
+| Layer | Meaning |
+|---|---|
+| **CBD**, canopy bulk density | high in dense spruce-fir, low in open hardwoods |
+| **CBH**, canopy base height | low means branches reach the ground, the classic "spruce trap" |
+| **EVC**, existing vegetation cover | tree, shrub or herb lifeform, plus percent cover |
+
+They become a difficulty multiplier stored in 1/8° PNG tiles (`data/veg/t/*.png`, about 50 m pixels). The values run from roughly ×1.0 for open hardwoods or meadow, through ×2–3 for mixed or thick growth and ×3.5 for a dense regenerating cut, up to ×4 or more for dense low-branched spruce-fir. Open water is impassable. In the browser, thick growth above about 4,400 ft gets a further ×1.6 for krummholz.
+
+A satellite image's "dark green" pixels mix up conifers with shadow and wet ground, and summer leaf-on imagery hides the understory. LANDFIRE solves this by modelling canopy density and branch height directly from imagery plus field plots, which is why it's used here.
+
+**Routing:** each off-trail step costs distance × vegetation × slope factor, where the slope factor is 1 + (grade / 35%)², on top of the chosen objective. Bushwhacks therefore prefer open hardwood corridors and gentler lines. They take a detour only when it is worth it; in the test, avoiding a spruce wall cost 10% more distance. Book time slows with vegetation, up to 2.5× the normal off-trail pace.
+
+**UI:**
+* "…steer around thick spruce-fir, scrub & krummholz" under the Bushwhack option
+* a color overlay in Layers called **Bushwhack difficulty**: green open, yellow moderate, orange thick, red very thick
+* the vegetation mix of each route's bushwhack, and a vegetation note on every bushwhack step in the directions
+
+The workflow builds the tiles once and caches them, because LANDFIRE updates yearly. The first build takes about 30–90 min. Rebuild it with *Force rebuild*.
+
 ## Speed: pre-built trail data (v4)
 
 Earlier versions sent one large live query to the public Overpass server on every search: every road and path in a 16×16 km box, tens of MB of JSON. That took 10–60+ seconds, and longer when the server was busy or a mirror failed.

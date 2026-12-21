@@ -3,3 +3,5 @@ osm_tiles_new/
 osm_cache/
 _site/
 __pycache__/
+veg_tiles/
+veg_tiles_new/
