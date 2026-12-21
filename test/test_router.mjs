@@ -158,6 +158,27 @@ console.log(' parkW=5 :', r5.map((r) => `${r.start.kind}:${r.start.name}(${r.sta
 const rankOf = (rs) => rs.findIndex((r) => r.start.kind === 'crossing');
 assert(rankOf(r0) >= 0 && rankOf(r5) > rankOf(r0), 'valuing easy parking ranks a tough roadside crossing lower');
 
+
+// ================= vegetation-aware bushwhacking =================
+// A wall of dense spruce (×4) east of the summit, with open hardwoods north and south of it.
+const wall = { at: (la, lo) => (Math.abs(la - PK.lat) < 0.004 && lo > PK.lon + 0.012 && lo < PK.lon + 0.05 ? 4 : 1.05) };
+const runVeg = async (veg) => {
+  const g = buildGraph(structuredClone(osm4), { elevAt, peak: { lat: PK.lat, lon: PK.lon, osmId: summitId }, bbox: b,
+    includeHerd: false, includeAbandoned: false, includeAgency: false, bushwhack: true, parkingMode: 'roadside', vehicle: 'awd' });
+  const grid = new OffTrailGrid(b, 60, elevAt, { water: g.water, wetland: g.wetland, cliffs: g.cliffs, veg });
+  const r = new Router(g, grid, { objective: 'time', mult: [1, 1, 1, 1, 1, 1.2, 1, 1, 1], maxSlopeDeg: 40 });
+  const fixed = g.trailheads.find((t) => t.kind === 'roadside' && Math.abs(t.lat - PK.lat) < 0.003 && t.lon > PK.lon + 0.06);
+  return planRoutes(r, g.summit, g.trailheads, { shape: 'best', topN: 1, reusePenalty: 6, minSep: 400, fixedStart: fixed, parkWeightM: 0 });
+};
+const [noVeg] = await runVeg(null), [withVeg] = await runVeg(wall);
+const thickShare = (rt) => { const vb = rt.stats.total.vegBands; return vb ? vb[3] / vb.reduce((a, c) => a + c, 0) : null; };
+const inWall = (rt) => rt.ascent.pts.filter(([la, lo]) => Math.abs(la - PK.lat) < 0.004 && lo > PK.lon + 0.012 && lo < PK.lon + 0.05).length;
+console.log(`\nbushwhack E side — no veg: ${(noVeg.stats.total.dist / 1609).toFixed(2)} mi, ${inWall(noVeg)} pts in spruce wall | with veg: ${(withVeg.stats.total.dist / 1609).toFixed(2)} mi, ${inWall(withVeg)} pts in wall, very-thick share ${(100 * thickShare(withVeg)).toFixed(0)}%`);
+console.log('  veg cues:', withVeg.upCues.filter((c) => c.veg).map((c) => `${c.label} ${(c.d / 1609).toFixed(2)}mi veg×${c.veg.toFixed(2)}`).join(' | '));
+assert(inWall(noVeg) > 10, 'without vegetation the bushwhack goes straight through the spruce');
+assert(inWall(withVeg) < inWall(noVeg) / 3, 'vegetation-aware bushwhack detours around dense spruce');
+assert(withVeg.stats.total.dist < noVeg.stats.total.dist * 1.6, 'detour stays reasonably direct');
+
 if (process.env.DUMP) {
   const fs = await import('node:fs');
   fs.writeFileSync(process.env.DUMP + '/osm.json', JSON.stringify({ elements: els }));
