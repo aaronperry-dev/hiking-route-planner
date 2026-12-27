@@ -1,5 +1,5 @@
 {
- "generated": "2026-12-21T00:51Z",
+ "generated": "2026-12-27T06:33Z",
  "tile_deg": 0.25,
  "bbox": [
   -72.6,
@@ -15,7 +15,7 @@
    "kind": "trail",
    "features": 744,
    "newest_edit": null,
-   "fetched": "2026-12-21T00:51Z"
+   "fetched": "2026-12-27T06:33Z"
   },
   "fr": {
    "name": "USFS National Forest System Roads",
@@ -24,7 +24,7 @@
    "kind": "road",
    "features": 202,
    "newest_edit": null,
-   "fetched": "2026-12-21T00:51Z"
+   "fetched": "2026-12-27T06:33Z"
   },
   "us": {
    "name": "USGS National Digital Trails",
@@ -33,7 +33,7 @@
    "kind": "trail",
    "features": 37527,
    "newest_edit": "2026-09-10",
-   "fetched": "2026-12-21T00:51Z"
+   "fetched": "2026-12-27T06:33Z"
   },
   "nh": {
    "name": "NH GRANIT Recreational Trails (NH Fish & Game)",
@@ -42,7 +42,7 @@
    "kind": "trail",
    "features": 15797,
    "newest_edit": null,
-   "fetched": "2026-12-21T00:51Z"
+   "fetched": "2026-12-27T06:33Z"
   },
   "at": {
    "name": "Appalachian Trail official centerline (NPS / ATC)",
@@ -51,7 +51,7 @@
    "kind": "trail",
    "features": 379,
    "newest_edit": null,
-   "fetched": "2026-12-21T00:51Z"
+   "fetched": "2026-12-27T06:33Z"
   }
  },
  "tiles": [
